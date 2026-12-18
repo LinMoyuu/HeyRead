@@ -1,7 +1,9 @@
 package cn.heyread.app
 
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
@@ -17,7 +19,14 @@ class MainActivity : ComponentActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
-    enableEdgeToEdge()
+    val transparent = android.graphics.Color.TRANSPARENT
+    enableEdgeToEdge(
+      statusBarStyle = SystemBarStyle.auto(transparent, transparent),
+      navigationBarStyle = SystemBarStyle.auto(transparent, transparent),
+    )
+    if (Build.VERSION.SDK_INT >= 29) {
+      window.isNavigationBarContrastEnforced = false
+    }
     val gate = StartupPreDrawGate(window.decorView)
     startupPreDrawGate = gate
     setContent {

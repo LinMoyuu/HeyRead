@@ -787,6 +787,15 @@ fun HeyReadNavigation(vm: AppViewModel) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
           val tablet = maxWidth > maxHeight && maxHeight >= 600.dp
           val rail = tablet && rootRoute in listOf("discover", "games", "dynamic", "mine")
+          val edgeToEdgeFeed = tablet && rootRoute in listOf("discover", "games", "dynamic")
+          val panePadding = if (edgeToEdgeFeed) PaddingValues(
+            start = padding.calculateStartPadding(LocalLayoutDirection.current),
+            end = padding.calculateEndPadding(LocalLayoutDirection.current),
+          ) else padding
+          val feedInsets = if (edgeToEdgeFeed) padding else PaddingValues()
+          val detailInsets = PaddingValues(
+            top = feedInsets.calculateTopPadding(), bottom = feedInsets.calculateBottomPadding(),
+          )
           val waterfall = tablet && ui.tabletLayout == cn.heyread.app.data.model.TabletLayout.WATERFALL
           val splitEnabled = tablet &&
             ArticleOpenMode.resolve(ui.articleOpenMode, ui.tabletLayout) == ArticleOpenMode.RIGHT
@@ -809,7 +818,7 @@ fun HeyReadNavigation(vm: AppViewModel) {
           CompositionLocalProvider(LocalWaterfall provides waterfall, LocalPhotoCards provides photoCards) {
             AdaptiveSplitPane(
               splitArticle = splitEnabled && (!detailPaneOpen || splitArticle),
-              modifier = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).padding(start = if (rail) 80.dp else 0.dp),
+              modifier = Modifier.fillMaxSize().padding(panePadding).consumeWindowInsets(padding).padding(start = if (rail) 80.dp else 0.dp),
               savedLeftFraction = leftPaneFraction,
               paneOpen = detailPaneOpen,
               scrollChrome = scrollChrome,
@@ -830,6 +839,7 @@ fun HeyReadNavigation(vm: AppViewModel) {
               mainContent = { paneModifier, paneVisible ->
                 CompositionLocalProvider(
                   LocalPaneContentActive provides paneVisible,
+                  cn.heyread.app.ui.screens.LocalFeedInsets provides feedInsets,
                   cn.heyread.app.ui.screens.LocalFeedDividerDragging provides resizingPanes,
                 ) {
                   Box(
@@ -1057,7 +1067,7 @@ fun HeyReadNavigation(vm: AppViewModel) {
                     NavHost(
                       detailNav,
                       "detail-empty",
-                      Modifier.fillMaxSize(),
+                      Modifier.fillMaxSize().padding(detailInsets),
                       enterTransition = { pageEnter(motionEnabled, isRtl, pageTransitionRecords) },
                       exitTransition = { pageExit(motionEnabled, isRtl, pageTransitionRecords) },
                       popEnterTransition = {

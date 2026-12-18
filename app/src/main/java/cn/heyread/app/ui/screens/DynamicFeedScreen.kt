@@ -407,7 +407,8 @@ fun DynamicFeedScreen(
       modifier = Modifier.fillMaxSize().pageInputGate(isCurrentPage).testTag("dynamic-feed-screen"),
       initialTopHeight = 128.dp,
       topBar = {
-        Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)) {
+        Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)
+          .padding(top = LocalFeedInsets.current.calculateTopPadding())) {
           PageTopBar("动态", isRoot = true, onBack = {})
           Row(
             Modifier.fillMaxWidth()

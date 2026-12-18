@@ -269,9 +269,12 @@ fun FeedScreen(
       .background(MaterialTheme.colorScheme.background)
       .pageInputGate(isCurrentPage),
     topBar = {
-      PageTopBar(if (games) "游戏" else "发现", isRoot = true, onBack = {}) {
-        IconButton(onClick = { if (games) focusSteamSearch() else onSearch() }) {
-          Icon(Icons.Filled.Search, if (games) "搜索 Steam 游戏" else "搜索内容")
+      Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)
+        .padding(top = LocalFeedInsets.current.calculateTopPadding())) {
+        PageTopBar(if (games) "游戏" else "发现", isRoot = true, onBack = {}) {
+          IconButton(onClick = { if (games) focusSteamSearch() else onSearch() }) {
+            Icon(Icons.Filled.Search, if (games) "搜索 Steam 游戏" else "搜索内容")
+          }
         }
       }
     },
@@ -3320,6 +3323,7 @@ private fun StoryRowPreview() {
   }
 }
 
+internal val LocalFeedInsets = staticCompositionLocalOf { PaddingValues() }
 internal val LocalFeedDividerDragging = compositionLocalOf { false }
 
 internal fun waterfallColumnCount(widthDp: Float, spacingDp: Float, photo: Boolean): Int {
@@ -3337,6 +3341,7 @@ internal fun ResponsiveFeedGrid(
   val photo = LocalPhotoCards.current
   val waterfall = cn.heyread.app.navigation.LocalWaterfall.current
   val direction = LocalLayoutDirection.current
+  val insets = LocalFeedInsets.current
   val dividerDragging = LocalFeedDividerDragging.current
   val spacing = if (photo) 16.dp else 12.dp
   BoxWithConstraints(modifier) {
@@ -3355,7 +3360,7 @@ internal fun ResponsiveFeedGrid(
         start = if (direction == LayoutDirection.Ltr) left else right,
         end = if (direction == LayoutDirection.Ltr) right else left,
         top = contentPadding.calculateTopPadding(),
-        bottom = contentPadding.calculateBottomPadding(),
+        bottom = contentPadding.calculateBottomPadding() + insets.calculateBottomPadding(),
       ),
       horizontalArrangement = Arrangement.spacedBy(spacing),
       verticalItemSpacing = if (photo) 20.dp else 10.dp,
