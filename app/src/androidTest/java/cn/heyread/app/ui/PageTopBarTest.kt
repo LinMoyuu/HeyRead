@@ -52,18 +52,18 @@ class PageTopBarTest {
         assertEquals(2, titles.size)
         assertEquals(2, titleSlots.size)
         assertEquals(2, bars.size)
-        assertEquals(1, brands.size)
+        assertEquals(0, brands.size)
         assertEquals(1, backButtons.size)
+        assertEquals(titleSlots[1].boundsInRoot.height, backButtons.single().boundsInRoot.height, 1f)
         assertEquals(2, actions.size)
-        assertEquals(titles[0].boundsInRoot.left, titles[1].boundsInRoot.left, 1f)
+        check(titles[0].boundsInRoot.left < titles[1].boundsInRoot.left)
         assertEquals(bars[0].boundsInRoot.height, bars[1].boundsInRoot.height, 1f)
         assertEquals(expectedHeightPx, bars[0].boundsInRoot.height, 2f)
         for (index in bars.indices) {
             val centerY = bars[index].boundsInRoot.center.y
             assertEquals(centerY, titleSlots[index].boundsInRoot.center.y, 1f)
             assertEquals(centerY, titles[index].boundsInRoot.center.y, 1f)
-            if (index == 0) assertEquals(centerY, brands.single().boundsInRoot.center.y, 1f)
-            else assertEquals(centerY, backButtons.single().boundsInRoot.center.y, 1f)
+            if (index == 1) assertEquals(centerY, backButtons.single().boundsInRoot.center.y, 1f)
             assertEquals(centerY, actions[index].boundsInRoot.center.y, 1f)
         }
     }
