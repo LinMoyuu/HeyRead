@@ -21,6 +21,37 @@ class SharedCoverPendingReturnTest {
   @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
   @Test
+  fun splitReturnAnimatesImmediatelyAndTracksCurrentAndFinalWidth() {
+    val coordinator = SharedCoverCoordinator()
+    val painter = ColorPainter(Color.Blue)
+    var rect = Rect(10f, 20f, 110f, 120f)
+    val originalRect = rect
+    val source = SharedCoverRegistration(
+      identity = "post", originId = "home", entryId = "home", isDetail = false,
+      rect = rect, painter = painter, animated = false, failed = false, owner = Any(),
+      rectProvider = { rect }, visibleProvider = { true }, attachedProvider = { true },
+    )
+    coordinator.register(source)
+    assertTrue(coordinator.begin("post", "home", "home"))
+    coordinator.bindExpectedTarget("article")
+    coordinator.register(source.copy(entryId = "article", isDetail = true, owner = Any()))
+    coordinator.finish(coordinator.transaction!!.generation)
+    assertTrue(coordinator.beginReturn("post", "home", "article", expanding = true))
+    val generation = coordinator.transaction!!.generation
+    assertTrue(coordinator.transaction!!.targetReady)
+    assertEquals(originalRect, coordinator.transaction?.targetRect)
+    rect = Rect(50f, 20f, 250f, 120f)
+    coordinator.sampleSplitReturnTarget(generation)
+    assertTrue(coordinator.transaction!!.waitForFullWidth)
+    assertEquals(rect, coordinator.transaction?.targetRect)
+    rect = Rect(120f, 20f, 420f, 120f)
+    coordinator.onFullWidthPlaced()
+    coordinator.sampleSplitReturnTarget(generation)
+    assertEquals(rect, coordinator.transaction?.targetRect)
+    assertEquals(generation, coordinator.transaction?.generation)
+  }
+
+  @Test
   fun temporarilyInvisibleReturnTargetRecoversFromSameRegistrationAndCurrentGeometry() {
     compose.mainClock.autoAdvance = false
     val coordinator = SharedCoverCoordinator()

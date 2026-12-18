@@ -41,6 +41,7 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import kotlin.math.roundToInt
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -67,6 +68,7 @@ internal fun AdaptiveSplitPane(
     savedLeftFraction: Float,
     paneOpen: Boolean,
     splitArticle: Boolean = false,
+    onFullWidthPlaced: () -> Unit = {},
     bottomBarVisible: Boolean,
     motionEnabled: Boolean = true,
     onFractionChanged: (Float) -> Unit,
@@ -201,7 +203,11 @@ internal fun AdaptiveSplitPane(
                         propagateMinConstraints = true,
                     ) {
                         mainContent(
-                            Modifier.fillMaxSize().clipToBounds(),
+                            Modifier.fillMaxSize().clipToBounds().onGloballyPositioned {
+                                if (!paneOpen && it.size.width == viewportWidthPx.roundToInt()) {
+                                    onFullWidthPlaced()
+                                }
+                            },
                             rootVisible,
                         )
                     }

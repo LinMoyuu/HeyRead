@@ -599,7 +599,8 @@ fun HeyReadNavigation(vm: AppViewModel) {
       val onDetailBack: () -> Unit =
         remember(nav, sharedCoverCoordinator, detailCoverIdentity, originEntryId, entry.id) {
           {
-            sharedCoverCoordinator?.beginReturn(detailCoverIdentity, originEntryId, entry.id)
+            val expanding = currentSplit && nav.previousBackStackEntry?.destination?.route == "detail-empty"
+            sharedCoverCoordinator?.beginReturn(detailCoverIdentity, originEntryId, entry.id, expanding)
             nav.popBackStack()
             Unit
           }
@@ -818,6 +819,7 @@ fun HeyReadNavigation(vm: AppViewModel) {
           CompositionLocalProvider(LocalWaterfall provides waterfall, LocalPhotoCards provides photoCards) {
             AdaptiveSplitPane(
               splitArticle = splitEnabled && (!detailPaneOpen || splitArticle),
+              onFullWidthPlaced = { sharedCoverCoordinator?.onFullWidthPlaced() },
               modifier = Modifier.fillMaxSize().padding(panePadding).consumeWindowInsets(padding).padding(start = if (rail) 80.dp else 0.dp),
               savedLeftFraction = leftPaneFraction,
               paneOpen = detailPaneOpen,

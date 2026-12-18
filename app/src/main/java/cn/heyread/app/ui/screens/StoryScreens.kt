@@ -886,6 +886,7 @@ internal fun Cover(
   val entryId = LocalSharedCoverEntryId.current
   val isDetail = LocalSharedCoverIsDetail.current
   val sharedCoordinator = LocalSharedCoverCoordinator.current
+  val stableFeedCover = !isDetail && (sharedCoordinator != null || cn.heyread.app.navigation.LocalWaterfall.current)
   var retry by remember(s.image) { mutableIntStateOf(0) }
   var imageState by remember(s.image) { mutableStateOf<AsyncImagePainter.State?>(null) }
   val identity = storyCoverSharedIdentity(s.source.name, s.id, s.image, sharedOrigin, !noImages)
@@ -938,8 +939,21 @@ internal fun Cover(
     if (!noImages && s.image != null)
       AnimatedImage(
         model =
-          remember(s.image, retry) {
-            ImageRequest.Builder(context).data(s.image).memoryCacheKey("${s.image}-$retry").build()
+          remember(context, s.image, retry, stableFeedCover) {
+            ImageRequest.Builder(context).data(s.image).apply {
+              if (stableFeedCover) {
+                // Keep one decoded thumbnail while the layout remeasures around the divider.
+                val key = "feed-cover:${s.image}:$retry"
+                size(1080, 1080)
+                scale(coil.size.Scale.FIT)
+                precision(coil.size.Precision.INEXACT)
+                memoryCacheKey(key)
+                placeholderMemoryCacheKey(key)
+                crossfade(false)
+              } else {
+                memoryCacheKey("${s.image}-$retry")
+              }
+            }.build()
           },
         contentDescription = null,
         modifier = Modifier.fillMaxSize(),

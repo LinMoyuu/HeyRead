@@ -236,6 +236,8 @@ internal data class SharedCoverTransaction(
     val pendingTargetOwner: Any? = null,
     val pendingTargetPlacementRevision: Long? = null,
     val pendingTargetPaneWasActive: Boolean = true,
+    val waitForFullWidth: Boolean = false,
+    val splitReturn: Boolean = false,
 )
 
 private data class SharedCoverReturnAnchor(
@@ -397,7 +399,8 @@ internal class SharedCoverCoordinator {
     if (!registration.isDetail &&
         active.direction == SharedCoverDirection.Return &&
         registration.entryId == active.targetEntryId) {
-      if (!isFreshPendingTarget(active, registration)) return
+      // The split animation samples the laid-out endpoint on each frame.
+      if (active.splitReturn || !isFreshPendingTarget(active, registration)) return
       val currentRect = registration.rectProvider?.invoke() ?: registration.rect
       if (!registration.attached() || !registration.canonicallyVisible() || !currentRect.hasArea) {
         if (active.targetReady) cancel(clearRelatedAnchor = true)
@@ -466,7 +469,8 @@ internal class SharedCoverCoordinator {
     if (active.direction == SharedCoverDirection.Return &&
         active.targetEntryId == entryId &&
         !isDetail &&
-        active.targetReady) {
+        active.targetReady &&
+        !active.splitReturn) {
       cancel(clearRelatedAnchor = true)
     }
     if (isDetail && active.direction != SharedCoverDirection.Return) {
@@ -476,7 +480,9 @@ internal class SharedCoverCoordinator {
     }
   }
 
-  fun begin(identity: String?, originId: String, entryId: String): Boolean {
+  fun begin(
+      identity: String?, originId: String, entryId: String,
+  ): Boolean {
     if (identity.isNullOrBlank() || originId.isBlank() || entryId != originId) return false
     val source =
         registrations.values.firstOrNull {
@@ -507,7 +513,9 @@ internal class SharedCoverCoordinator {
     return true
   }
 
-  fun beginReturn(identity: String?, originId: String, detailEntryId: String): Boolean {
+  fun beginReturn(
+      identity: String?, originId: String, detailEntryId: String, expanding: Boolean = false,
+  ): Boolean {
     if (identity.isNullOrBlank() || originId.isBlank()) return false
     val anchor = returnAnchors[detailEntryId] ?: return false
     val detail =
@@ -539,15 +547,23 @@ internal class SharedCoverCoordinator {
             sourceRect = sourceRect,
             painter = detail.painter,
             targetEntryId = anchor.originEntryId,
-            targetRect = null,
-            targetReady = false,
+            targetRect = if (expanding) anchor.rect else null,
+            targetReady = expanding,
             direction = SharedCoverDirection.Return,
+            waitForFullWidth = expanding,
+            splitReturn = expanding,
             pendingTargetOwner = targetRegistration?.owner,
             pendingTargetPlacementRevision =
                 targetRegistration?.placementRevisionProvider?.invoke(),
             pendingTargetPaneWasActive = targetRegistration?.paneActiveProvider?.invoke() ?: true,
         )
     return true
+  }
+
+  // The cover moves with the list. The full-width placement ends live tracking.
+  fun onFullWidthPlaced() {
+    val active = transaction ?: return
+    if (active.waitForFullWidth) transaction = active.copy(waitForFullWidth = false)
   }
 
   fun cancelForEntry(entryId: String?) {
@@ -577,6 +593,18 @@ internal class SharedCoverCoordinator {
     val active = transaction?.takeIf { it.generation == generation } ?: return
     transaction = null
     if (active.direction == SharedCoverDirection.Return) returnAnchors.remove(active.sourceEntryId)
+  }
+
+  /** Follow the same cover as the list changes width without restarting the animation. */
+  fun sampleSplitReturnTarget(generation: Long) {
+    val active = transaction?.takeIf { it.generation == generation && it.splitReturn } ?: return
+    val targetEntryId = active.targetEntryId ?: return
+    val registration =
+        registrations["${active.identity}|${active.originId}|${targetEntryId}|false"] ?: return
+    if (!registration.paneIsActive() || !registration.attached() ||
+        !registration.canonicallyVisible() || registration.failed || registration.animated) return
+    val rect = registration.rectProvider?.invoke() ?: registration.rect
+    if (rect.hasArea && rect != active.targetRect) transaction = active.copy(targetRect = rect)
   }
 
   /** Resolve a pending return from the live endpoint as the hidden pane is placed again. */
@@ -625,7 +653,7 @@ internal class SharedCoverCoordinator {
     val active = transaction ?: return false
     if (identity != active.identity ||
         originId != active.originId ||
-        !active.targetReady ||
+        (!active.targetReady && !active.splitReturn) ||
         active.painter == null)
         return false
     return if (active.direction == SharedCoverDirection.Forward) {
@@ -669,6 +697,7 @@ internal class SharedCoverCoordinator {
       active: SharedCoverTransaction,
       registration: SharedCoverRegistration,
   ): Boolean {
+    if (active.waitForFullWidth) return false
     if (active.direction != SharedCoverDirection.Return || active.targetReady) return true
     if (!registration.paneIsActive()) return false
     if (active.pendingTargetOwner == null || registration.owner !== active.pendingTargetOwner)
@@ -681,7 +710,7 @@ internal class SharedCoverCoordinator {
 
 @Composable
 internal fun cancelSharedCoverOnScroll(
-    listState: LazyListState,
+    listState: androidx.compose.foundation.gestures.ScrollableState,
     entryId: String?,
     coordinator: SharedCoverCoordinator?,
 ) {
@@ -752,16 +781,29 @@ internal fun SharedCoverOverlayHost(
       }
     }
   }
-  LaunchedEffect(active?.generation, active?.targetRect, active?.targetReady, active?.painter) {
+  LaunchedEffect(active?.generation) {
+    val current = active?.takeIf { it.splitReturn } ?: return@LaunchedEffect
+    do {
+      withFrameNanos {}
+      coordinator.sampleSplitReturnTarget(current.generation)
+    } while (coordinator.transaction?.takeIf {
+      it.generation == current.generation
+    }?.waitForFullWidth == true)
+  }
+  LaunchedEffect(active?.generation, active?.targetReady, active?.painter) {
     val current = active ?: return@LaunchedEffect
     if (!current.targetReady || current.targetRect == null || current.painter == null)
         return@LaunchedEffect
     val animator = progress ?: return@LaunchedEffect
     val frameRateLease = frameRateController?.acquire()
     try {
-      animator.animateTo(1f, tween(MotionTokens.SHARED, easing = MotionTokens.EMPHASIZED))
+      animator.animateTo(1f, tween(if (current.splitReturn) 300 else MotionTokens.SHARED, easing = MotionTokens.EMPHASIZED))
     } finally {
       frameRateLease?.close()
+    }
+    if (current.splitReturn) {
+      withFrameNanos {}
+      coordinator.sampleSplitReturnTarget(current.generation)
     }
     coordinator.finish(current.generation)
   }
@@ -771,11 +813,10 @@ internal fun SharedCoverOverlayHost(
           .onGloballyPositioned { coordinator.updateHostOrigin(it.localToRoot(Offset.Zero)) }
           .fillMaxSize()) {
         if (active != null &&
-            active.targetReady &&
-            active.targetRect != null &&
+            (active.splitReturn || (active.targetReady && active.targetRect != null)) &&
             active.painter != null) {
           val start = active.sourceRect
-          val end = active.targetRect
+          val end = active.targetRect ?: start
           val host = coordinator.hostOrigin
           val targetWidth = end.width.coerceAtLeast(1f)
           val targetHeight = end.height.coerceAtLeast(1f)
