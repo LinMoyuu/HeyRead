@@ -1,6 +1,9 @@
 package cn.heyread.app.navigation
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
@@ -38,6 +41,7 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
+import kotlin.math.roundToInt
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -62,6 +66,7 @@ internal fun AdaptiveSplitPane(
     modifier: Modifier = Modifier,
     savedLeftFraction: Float,
     paneOpen: Boolean,
+    splitArticle: Boolean = false,
     bottomBarVisible: Boolean,
     motionEnabled: Boolean = true,
     onFractionChanged: (Float) -> Unit,
@@ -85,7 +90,7 @@ internal fun AdaptiveSplitPane(
                 onWindowWidthChanged()
             }
         }
-        val isDualPane = availableWidth >= SPLIT_PANE_BREAKPOINT_DP
+        val isDualPane = splitArticle && paneOpen
         val dividerWidth = SPLIT_PANE_DIVIDER_DP.coerceAtMost(availableWidth)
         var fraction by remember {
             mutableFloatStateOf(
@@ -106,7 +111,24 @@ internal fun AdaptiveSplitPane(
             )
         }
         val showBottomBar = bottomBarVisible && (isDualPane || !paneOpen) && barMotion.occupiesSpace
-        val animatePhonePane = motionEnabled && !isDualPane
+        // Animate only the open fraction. Divider drags still follow the pointer exactly.
+        val animateSplit = motionEnabled && splitArticle
+        val splitTransition = updateTransition(isDualPane, label = "article split")
+        val expansion = splitTransition.animateFloat(
+            transitionSpec = {
+                if (animateSplit) tween(280, easing = MotionTokens.EMPHASIZED) else snap()
+            },
+            label = "article split width",
+        ) { open -> if (open) 1f else 0f }
+        val splitProgress = if (animateSplit) expansion.value else if (isDualPane) 1f else 0f
+        val splitFrame = isDualPane || splitProgress > 0f
+        val frame = with(LocalDensity.current) {
+            splitPaneFrame(
+                viewportWidthPx.roundToInt(), widths.divider.dp.roundToPx(),
+                widths.left.dp.roundToPx(), splitProgress, splitFrame,
+            )
+        }
+        val animatePhonePane = motionEnabled && !splitArticle
         val phoneTransition =
             if (animatePhonePane) remember { Animatable(if (paneOpen) 1f else 0f) } else null
         var previousPaneOpen by remember { mutableStateOf(paneOpen) }
@@ -124,7 +146,7 @@ internal fun AdaptiveSplitPane(
                 paneAnimationActive = false
             }
         }
-        MotionFrameRateHint(phoneTransition?.isRunning == true)
+        MotionFrameRateHint(splitTransition.isRunning || phoneTransition?.isRunning == true)
         val transitionStarted = animatePhonePane && paneOpen != previousPaneOpen
         val transitioning =
             animatePhonePane &&
@@ -153,6 +175,13 @@ internal fun AdaptiveSplitPane(
                             )
                     }
                 }
+            } else if (splitArticle) {
+                remember(parentTransforms, frame.articleOffset) {
+                    derivedStateOf {
+                        parentTransforms.value +
+                            CoverCoordinateTransform(translationX = frame.articleOffset.toFloat())
+                    }
+                }
             } else parentTransforms
         SideEffect { onFractionChanged(fraction) }
         Layout(
@@ -160,6 +189,7 @@ internal fun AdaptiveSplitPane(
                 CompositionLocalProvider(LocalCoverCoordinateTransforms provides rootTransforms) {
                     Box(
                         Modifier.fillMaxSize()
+                            .clipToBounds()
                             .then(
                                 if (animatePhonePane)
                                     Modifier.graphicsLayer {
@@ -167,28 +197,39 @@ internal fun AdaptiveSplitPane(
                                             -size.width * (phoneTransition?.value ?: 0f) * 0.25f
                                     }
                                 else Modifier
-                            )
+                            ),
+                        propagateMinConstraints = true,
                     ) {
-                        mainContent(Modifier.fillMaxSize(), rootVisible)
+                        mainContent(
+                            Modifier.fillMaxSize().clipToBounds(),
+                            rootVisible,
+                        )
                     }
                 }
                 CompositionLocalProvider(LocalCoverCoordinateTransforms provides detailTransforms) {
                     Box(
                         Modifier.fillMaxSize()
                             .then(
-                                if (animatePhonePane)
+                                if (splitArticle) {
+                                    Modifier.clipToBounds()
+                                } else if (animatePhonePane) {
                                     Modifier.graphicsLayer {
                                         translationX =
                                             size.width *
                                                 (1f - (phoneTransition?.value ?: 0f)) *
                                                 0.25f
                                     }
-                                else Modifier
+                                } else Modifier
                             )
                     ) {
                         detailContent(Modifier.fillMaxSize(), detailVisible, isDualPane)
                     }
                 }
+                Box(
+                    Modifier.fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background)
+                        .testTag("split-pane-divider-background")
+                )
                 Box(Modifier.fillMaxSize()) {
                     if (isDualPane) {
                         SplitPaneDivider(
@@ -213,34 +254,37 @@ internal fun AdaptiveSplitPane(
         ) { measurables, constraints ->
             val widthPx = constraints.maxWidth
             val heightPx = constraints.maxHeight
-            val gapPx = (if (isDualPane) widths.divider else 0f).dp.roundToPx()
-            val leftPx = if (isDualPane) widths.left.dp.roundToPx() else widthPx
-            val rightPx = if (isDualPane) (widthPx - leftPx - gapPx).coerceAtLeast(0) else widthPx
+            val leftPx = frame.listWidth
+            // The article keeps its settled measurement while it moves with the divider.
+            // During the transition any overflow is to the right of the window.
+            val rightPx = frame.articleWidth
             val barHeightPx = if (showBottomBar) 80.dp.roundToPx() else 0
             val reservedBarHeight = if (showBottomBar && barMotion.acceptsInput) barHeightPx else 0
             val rootHeight = (heightPx - reservedBarHeight).coerceAtLeast(0)
             val root = measurables[0].measure(Constraints.fixed(leftPx, rootHeight))
             val detail = measurables[1].measure(Constraints.fixed(rightPx, heightPx))
+            val dividerBackground =
+                measurables[2].measure(Constraints.fixed(frame.dividerWidth, heightPx))
             val divider =
-                measurables[2].measure(
+                measurables[3].measure(
                     Constraints.fixed(
                         if (isDualPane) 48.dp.roundToPx() else 0,
                         if (isDualPane) heightPx else 0,
                     )
                 )
             val barWidth = if (isDualPane) leftPx else widthPx
-            val bar = measurables[3].measure(Constraints.fixed(barWidth, barHeightPx))
+            val bar = measurables[4].measure(Constraints.fixed(barWidth, barHeightPx))
             layout(widthPx, heightPx) {
                 if (isDualPane || rootVisible || transitioning) root.place(0, 0, zIndex = 0f)
-                if (isDualPane || detailVisible || transitioning)
-                    detail.place(
-                        if (isDualPane) leftPx + gapPx else 0,
-                        0,
-                        zIndex = if (isDualPane) 0f else 1f,
+                if (splitFrame || detailVisible || transitioning)
+                    detail.place(frame.articleLeft, 0, zIndex = 1f)
+                if (frame.dividerWidth > 0) {
+                    dividerBackground.place(leftPx, 0, zIndex = 2f)
+                    if (isDualPane) divider.place(
+                        leftPx + frame.dividerWidth / 2 - divider.width / 2, 0, zIndex = 3f,
                     )
-                if (isDualPane)
-                    divider.place(leftPx + gapPx / 2 - divider.width / 2, 0, zIndex = 2f)
-                if (showBottomBar) bar.place(0, heightPx - barHeightPx, zIndex = 3f)
+                }
+                if (showBottomBar) bar.place(0, heightPx - barHeightPx, zIndex = 4f)
             }
         }
     }
@@ -256,12 +300,13 @@ internal fun SplitPaneDivider(
     onResizeFinished: () -> Unit,
 ) {
     val currentFraction by rememberUpdatedState(fraction)
+    val hairline = with(LocalDensity.current) { 1.toDp() }
     Box(Modifier.fillMaxSize().testTag("split-pane-divider-slot")) {
         Box(
             Modifier.align(Alignment.Center)
-                .width(2.dp)
+                .width(hairline)
                 .fillMaxHeight()
-                .background(MaterialTheme.colorScheme.outlineVariant)
+                .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.28f))
         )
         Box(
             Modifier.align(Alignment.Center)
@@ -333,10 +378,10 @@ internal fun SplitPaneDivider(
         )
         Box(
             Modifier.align(Alignment.Center)
-                .width(5.dp)
-                .heightIn(min = 20.dp, max = 32.dp)
+                .width(2.dp)
+                .heightIn(min = 18.dp, max = 24.dp)
                 .clip(RoundedCornerShape(50))
-                .background(MaterialTheme.colorScheme.outline)
+                .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.48f))
         )
     }
 }

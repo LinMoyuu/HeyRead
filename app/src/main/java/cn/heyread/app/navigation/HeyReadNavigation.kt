@@ -180,7 +180,7 @@ fun HeyReadNavigation(vm: AppViewModel) {
       mutableStateOf<Map<String, Boolean>>(emptyMap())
     }
   val settingsScrollStates = remember { mutableMapOf<String, ScrollState>() }
-  var detailPaneOpen by remember { mutableStateOf(false) }
+  var currentSplit by remember { mutableStateOf(false) }
   var leftPaneFraction by rememberSaveable { mutableFloatStateOf(SPLIT_PANE_DEFAULT_LEFT_FRACTION) }
   var paneResizeEpoch by rememberSaveable { mutableIntStateOf(0) }
   var resizingPanes by remember { mutableStateOf(false) }
@@ -234,11 +234,8 @@ fun HeyReadNavigation(vm: AppViewModel) {
       }
     }
   }
-  SideEffect {
-    detailPaneOpen =
-      activeDetailBackStackEntry?.destination?.route != null &&
-        activeDetailBackStackEntry?.destination?.route != "detail-empty"
-  }
+  val detailRouteName = activeDetailBackStackEntry?.destination?.route
+  val detailPaneOpen = detailRouteName != null && detailRouteName != "detail-empty"
   LaunchedEffect(sharedCoverCoordinator, activeBackStackEntry?.id, activeDetailBackStackEntry?.id) {
     sharedCoverCoordinator?.setCurrentEntries(
       setOfNotNull(
@@ -266,18 +263,18 @@ fun HeyReadNavigation(vm: AppViewModel) {
     sourceEntryId: String,
     sourceIsDetailPane: Boolean,
   ) {
-    selectedStoryIdentity = "${story.source}:${story.id}"
-    vm.opened(story)
     val existing =
       runCatching { detailNav.getBackStackEntry("detail/{source}/{id}?origin={origin}") }
         .getOrNull()
     val sameStory =
       existing?.arguments?.getString("source") == story.source.name &&
         existing.arguments?.getString("id") == story.id
-    val current = activeDetailBackStackEntry
+    val current = detailNav.currentBackStackEntry
     val currentlyShowingSame =
       current?.destination?.route == "detail/{source}/{id}?origin={origin}" && sameStory
     if (currentlyShowingSame) return
+    selectedStoryIdentity = "${story.source}:${story.id}"
+    vm.opened(story)
     if (sameStory) {
       detailNav.popBackStack("detail/{source}/{id}?origin={origin}", inclusive = false)
       return
@@ -301,7 +298,6 @@ fun HeyReadNavigation(vm: AppViewModel) {
   fun openAccountFavorites() {
     sharedCoverCoordinator?.cancel()
     selectedStoryIdentity = ""
-    detailPaneOpen = false
     detailNav.popBackStack("detail-empty", inclusive = false)
     nav.navigate("saved") { launchSingleTop = true }
   }
@@ -311,7 +307,6 @@ fun HeyReadNavigation(vm: AppViewModel) {
     if (currentAccount.loadingSession || session.userId.isBlank()) return
     sharedCoverCoordinator?.cancel()
     selectedStoryIdentity = ""
-    detailPaneOpen = false
     detailNav.popBackStack("detail-empty", inclusive = false)
     openUser(
       nav,
@@ -694,6 +689,7 @@ fun HeyReadNavigation(vm: AppViewModel) {
           entry.id,
           entry.arguments?.getString("origin"),
           isDetail = true,
+          slidePage = !LocalArticleSplitHost.current,
           route = entry.destination.route,
           currentRoute = nav.currentBackStackEntryAsState().value?.destination?.route,
           previousRoute = nav.previousBackStackEntry?.destination?.route,
@@ -737,7 +733,7 @@ fun HeyReadNavigation(vm: AppViewModel) {
             publicAttemptedForEntry = publicAttemptedForEntry,
           )
         }
-      else ErrorPage("文章暂不可用", { nav.popBackStack() }, isCurrentPage)
+      else ErrorPage("文章暂不可用", onDetailBack, isCurrentPage)
     }
   }
   HeyReadTheme(
@@ -790,416 +786,417 @@ fun HeyReadNavigation(vm: AppViewModel) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
           val tablet = maxWidth > maxHeight && maxHeight >= 600.dp
           val rail = tablet && rootRoute in listOf("discover", "games", "dynamic", "mine")
-          AdaptiveSplitPane(
-            modifier = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).padding(start = if (rail) 80.dp else 0.dp),
-            savedLeftFraction = leftPaneFraction,
-            paneOpen = detailPaneOpen,
-            bottomBarVisible = !rail && rootRoute in listOf("discover", "games", "dynamic", "mine"),
-            scrollChrome = scrollChrome,
-            motionEnabled = motionEnabled,
-            onFractionChanged = { leftPaneFraction = it },
-            onResizeStarted = {
-              if (!resizingPanes) paneResizeEpoch++
-              resizingPanes = true
-              sharedCoverCoordinator?.cancel()
-            },
-            onResizeFinished = { resizingPanes = false },
-            onWindowWidthChanged = {
-              sharedCoverCoordinator?.cancel()
-              if (!resizingPanes) paneResizeEpoch++
-              resizingPanes = false
-            },
-            mainContent = { paneModifier, paneVisible ->
-              CompositionLocalProvider(LocalPaneContentActive provides paneVisible) {
-                Box(
-                  paneModifier.then(if (paneVisible) Modifier else Modifier.clearAndSetSemantics {})
+          val splitEnabled = tablet
+          val splitArticle = splitEnabled && detailRouteName?.startsWith("detail/") == true
+          SideEffect {
+            if (currentSplit != splitArticle) {
+              currentSplit = splitArticle
+              paneResizeEpoch++
+            }
+          }
+          run {
+            AdaptiveSplitPane(
+              splitArticle = splitEnabled && (!detailPaneOpen || splitArticle),
+              modifier = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).padding(start = if (rail) 80.dp else 0.dp),
+              savedLeftFraction = leftPaneFraction,
+              paneOpen = detailPaneOpen,
+              scrollChrome = scrollChrome,
+              bottomBarVisible = !rail && rootRoute in listOf("discover", "games", "dynamic", "mine"),
+              motionEnabled = motionEnabled,
+              onFractionChanged = { leftPaneFraction = it },
+              onResizeStarted = {
+                if (!resizingPanes) paneResizeEpoch++
+                resizingPanes = true
+                sharedCoverCoordinator?.cancel()
+              },
+              onResizeFinished = { resizingPanes = false },
+              onWindowWidthChanged = {
+                sharedCoverCoordinator?.cancel()
+                if (!resizingPanes) paneResizeEpoch++
+                resizingPanes = false
+              },
+              mainContent = { paneModifier, paneVisible ->
+                CompositionLocalProvider(
+                  LocalPaneContentActive provides paneVisible,
                 ) {
-                  NavHost(
-                    nav,
-                    "discover",
-                    Modifier.fillMaxSize(),
-                    enterTransition = { pageEnter(motionEnabled, isRtl, pageTransitionRecords) },
-                    exitTransition = { pageExit(motionEnabled, isRtl, pageTransitionRecords) },
-                    popEnterTransition = {
-                      pagePopEnter(motionEnabled, isRtl, pageTransitionRecords)
-                    },
-                    popExitTransition = {
-                      pagePopExit(motionEnabled, isRtl, pageTransitionRecords)
-                    },
-                    sizeTransform = { null },
+                  Box(
+                    paneModifier.then(if (paneVisible) Modifier else Modifier.clearAndSetSemantics {})
                   ) {
-                    composable("discover") { entry ->
-                      val isCurrentPage =
-                        nav.currentBackStackEntryAsState().value?.id == entry.id &&
-                          LocalPaneContentActive.current
-                      SharedMotionPage(
-                        this@composable,
-                        entry.id,
-                        entry.id,
-                        route = entry.destination.route,
-                        currentRoute = nav.currentBackStackEntryAsState().value?.destination?.route,
-                        previousRoute = nav.previousBackStackEntry?.destination?.route,
-                        isCurrentPage = isCurrentPage,
-                        motionEnabled = motionEnabled,
-                        isRtl = isRtl,
-                      ) {
-                        FeedScreen(
-                          "发现",
-                          ui,
-                          vm,
-                          onOpen = { story -> openStoryInDetailPane(story, entry.id, false) },
-                          onSearch = { nav.navigate("search") },
-                          onOpenSection = { label ->
-                            nav.openDestination(
-                              DestinationTarget(
-                                DestinationType.SECTION,
-                                label.id,
-                                label.name,
-                                label.imageUrl,
-                              )
-                            )
-                          },
-                          isCurrentPage = isCurrentPage,
-                          paneResizeEpoch = paneResizeEpoch,
-                          selectedStoryIdentity = selectedStoryIdentity,
-                        )
-                      }
-                    }
-                    composable("games") { entry ->
-                      val isCurrentPage =
-                        nav.currentBackStackEntryAsState().value?.id == entry.id &&
-                          LocalPaneContentActive.current
-                      val steamGameSearchViewModel: SteamGameSearchViewModel =
-                        hiltViewModel(viewModelStoreOwner = entry)
-                      val steamGameSearch by
-                        steamGameSearchViewModel.state.collectAsStateWithLifecycle()
-                      LaunchedEffect(isCurrentPage) {
-                        if (!isCurrentPage) steamGameSearchViewModel.pause()
-                      }
-                      DisposableEffect(steamGameSearchViewModel) {
-                        onDispose { steamGameSearchViewModel.pause() }
-                      }
-                      SharedMotionPage(
-                        this@composable,
-                        entry.id,
-                        entry.id,
-                        route = entry.destination.route,
-                        currentRoute = nav.currentBackStackEntryAsState().value?.destination?.route,
-                        previousRoute = nav.previousBackStackEntry?.destination?.route,
-                        isCurrentPage = isCurrentPage,
-                        motionEnabled = motionEnabled,
-                        isRtl = isRtl,
-                      ) {
-                        FeedScreen(
-                          "游戏",
-                          ui,
-                          vm,
-                          onOpen = { story -> openStoryInDetailPane(story, entry.id, false) },
-                          onSearch = {},
-                          games = true,
-                          isCurrentPage = isCurrentPage,
-                          paneResizeEpoch = paneResizeEpoch,
-                          selectedStoryIdentity = selectedStoryIdentity,
-                          steamGameSearchState = steamGameSearch,
-                          onSteamGameQueryChange = steamGameSearchViewModel::updateQuery,
-                          onSteamGameSearchSubmit = steamGameSearchViewModel::submit,
-                          onSteamGameSearchClear = steamGameSearchViewModel::clear,
-                          onSteamGameSelect = { game -> vm.selectGame(game.appId, game.name) },
-                        )
-                      }
-                    }
-                    composable("dynamic") { entry ->
-                      val isCurrentPage =
-                        nav.currentBackStackEntryAsState().value?.id == entry.id &&
-                          LocalPaneContentActive.current
-                      SharedMotionPage(
-                        this@composable,
-                        entry.id,
-                        entry.id,
-                        route = entry.destination.route,
-                        currentRoute = nav.currentBackStackEntryAsState().value?.destination?.route,
-                        previousRoute = nav.previousBackStackEntry?.destination?.route,
-                        isCurrentPage = isCurrentPage,
-                        motionEnabled = motionEnabled,
-                        isRtl = isRtl,
-                      ) {
-                        DynamicFeedScreen(
-                          state =
-                            dynamicFeed.forAccountPresentation(
-                              account.session?.userId,
-                              account.revision,
-                              account.loadingSession,
-                            ),
-                          ui = ui,
-                          viewModel = dynamicFeedViewModel,
-                          isCurrentPage = isCurrentPage,
-                          onLogin = { nav.navigate("login") },
-                          onOpenStory = { story -> openStoryInDetailPane(story, entry.id, false) },
-                          selectedStoryIdentity = selectedStoryIdentity,
-                        )
-                      }
-                    }
-                    composable("saved") { entry ->
-                      val isCurrentPage =
-                        nav.currentBackStackEntryAsState().value?.id == entry.id &&
-                          LocalPaneContentActive.current
-                      SharedMotionPage(
-                        this@composable,
-                        entry.id,
-                        entry.id,
-                        route = entry.destination.route,
-                        currentRoute = nav.currentBackStackEntryAsState().value?.destination?.route,
-                        previousRoute = nav.previousBackStackEntry?.destination?.route,
-                        isCurrentPage = isCurrentPage,
-                        motionEnabled = motionEnabled,
-                        isRtl = isRtl,
-                      ) {
-                        AccountLibraryScreen(
-                          state = account,
-                          scrollChromeEnabled = ui.scrollChromeEnabled && ui.scrollChromeScope != "bottom",
-                          account = accountViewModel,
-                          noImages = ui.noImages,
-                          homeLayout = ui.homeLayout,
-                          isCurrentPage = isCurrentPage,
-                          selectedStoryIdentity = selectedStoryIdentity,
-                          isRoot = false,
-                          onLogin = { nav.navigate("login") },
-                          onBack = { nav.popBackStack() },
-                          onOpen = { s -> openStoryInDetailPane(s, entry.id, false) },
-                          onOpenSection = { label ->
-                            nav.openDestination(
-                              DestinationTarget(
-                                DestinationType.SECTION,
-                                label.id,
-                                label.name,
-                                label.imageUrl,
-                              )
-                            )
-                          },
-                        )
-                      }
-                    }
-                    composable("mine") { entry ->
-                      val isCurrentPage =
-                        nav.currentBackStackEntryAsState().value?.id == entry.id &&
-                          LocalPaneContentActive.current
-                      SharedMotionPage(
-                        this@composable,
-                        entry.id,
-                        entry.id,
-                        route = entry.destination.route,
-                        currentRoute = nav.currentBackStackEntryAsState().value?.destination?.route,
-                        previousRoute = nav.previousBackStackEntry?.destination?.route,
-                        isCurrentPage = isCurrentPage,
-                        motionEnabled = motionEnabled,
-                        isRtl = isRtl,
-                      ) {
-                        MineScreen(
-                          ui,
-                          vm,
-                          account,
-                          accountViewModel,
-                          onLogin = { nav.navigate("login") },
-                          onOpenFavorites = ::openAccountFavorites,
-                          onOpenOwnProfile = ::openAccountOwnProfile,
-                          onAccountHistory = { nav.navigate("account-history") },
-                          onOpenSettingsCategory = ::openSettingsCategory,
-                          selectedSettingsCategory =
-                            if (
-                              activeDetailBackStackEntry?.destination?.route ==
-                                "settings/{category}"
-                            )
-                              SettingsCategory.entries.firstOrNull {
-                                it.name ==
-                                  activeDetailBackStackEntry?.arguments?.getString("category")
-                              }
-                            else null,
-                          isCurrentPage = isCurrentPage,
-                        ) { s ->
-                          openStoryInDetailPane(s, entry.id, false)
-                        }
-                      }
-                    }
-                    registerContentRoutes(nav)
-                  }
-                }
-              }
-            },
-            detailContent = { paneModifier, paneVisible, isDualPane ->
-              CompositionLocalProvider(LocalPaneContentActive provides paneVisible) {
-                Box(
-                  paneModifier.then(if (paneVisible) Modifier else Modifier.clearAndSetSemantics {})
-                ) {
-                  NavHost(
-                    detailNav,
-                    "detail-empty",
-                    Modifier.fillMaxSize(),
-                    enterTransition = { pageEnter(motionEnabled, isRtl, pageTransitionRecords) },
-                    exitTransition = { pageExit(motionEnabled, isRtl, pageTransitionRecords) },
-                    popEnterTransition = {
-                      pagePopEnter(motionEnabled, isRtl, pageTransitionRecords)
-                    },
-                    popExitTransition = {
-                      pagePopExit(motionEnabled, isRtl, pageTransitionRecords)
-                    },
-                    sizeTransform = { null },
-                  ) {
-                    composable("detail-empty") {
-                      if (
-                        isDualPane &&
-                          paneVisible &&
-                          activeDetailBackStackEntry?.destination?.route == "detail-empty"
-                      ) {
-                        Column(
-                          Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
-                          verticalArrangement = Arrangement.Center,
-                          horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                          Text("选择左侧内容", style = MaterialTheme.typography.titleMedium)
-                          Text("打开文章后会在这里显示。", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                      }
-                    }
-                    composable(
-                      "settings/{category}",
-                      arguments = listOf(navArgument("category") { type = NavType.StringType }),
-                    ) { entry ->
-                      val category =
-                        SettingsCategory.entries.firstOrNull {
-                          it.name == entry.arguments?.getString("category")
-                        }
-                      val currentEntry by detailNav.currentBackStackEntryAsState()
-                      val isCurrentPage =
-                        currentEntry?.id == entry.id && LocalPaneContentActive.current
-                      val isEntryActive by rememberUpdatedState(isCurrentPage)
-                      val latestDetailEntryId by
-                        rememberUpdatedState(detailNav.currentBackStackEntry?.id)
-                      val openDocument =
-                        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
-                          uri ->
-                          if (pendingFontPickerEntryId == entry.id) {
-                            pendingFontPickerEntryId = null
-                            if (uri != null && isEntryActive && latestDetailEntryId == entry.id) {
-                              fontImportOwnerEntryId = entry.id
-                              fontImportObservedBusy = false
-                              vm.importReadingFont(uri)
-                            }
-                          }
-                        }
-                      val onBack = {
-                        if (pendingFontPickerEntryId == entry.id) {
-                          pendingFontPickerEntryId = null
-                        }
-                        detailNav.popBackStack()
-                        Unit
-                      }
-                      BackHandler(enabled = isCurrentPage, onBack = onBack)
-                      if (category == null) {
-                        ErrorPage("设置分类不存在", onBack, isCurrentPage)
-                      } else {
+                    NavHost(
+                      nav,
+                      "discover",
+                      Modifier.fillMaxSize(),
+                      enterTransition = { pageEnter(motionEnabled, isRtl, pageTransitionRecords) },
+                      exitTransition = { pageExit(motionEnabled, isRtl, pageTransitionRecords) },
+                      popEnterTransition = {
+                        pagePopEnter(motionEnabled, isRtl, pageTransitionRecords)
+                      },
+                      popExitTransition = {
+                        pagePopExit(motionEnabled, isRtl, pageTransitionRecords)
+                      },
+                      sizeTransform = { null },
+                    ) {
+                      composable("discover") { entry ->
+                        val isCurrentPage =
+                          nav.currentBackStackEntryAsState().value?.id == entry.id &&
+                            LocalPaneContentActive.current
                         SharedMotionPage(
                           this@composable,
                           entry.id,
                           entry.id,
                           route = entry.destination.route,
-                          currentRoute = currentEntry?.destination?.route,
-                          previousRoute = detailNav.previousBackStackEntry?.destination?.route,
+                          currentRoute = nav.currentBackStackEntryAsState().value?.destination?.route,
+                          previousRoute = nav.previousBackStackEntry?.destination?.route,
                           isCurrentPage = isCurrentPage,
                           motionEnabled = motionEnabled,
                           isRtl = isRtl,
                         ) {
-                          Column(
-                            Modifier.fillMaxSize()
-                              .background(MaterialTheme.colorScheme.background)
-                              .pageInputGate(isCurrentPage)
-                              .testTag("settings-detail-${categoryTag(category)}")
-                          ) {
-                            if (category != SettingsCategory.LocalHistory) {
-                              PageTopBar(category.title, isRoot = false, onBack = onBack)
-                            }
-                            Box(Modifier.weight(1f).fillMaxWidth()) {
-                              val gatewayDraft = settingsGatewayDrafts[category.name] ?: ui.gateway
-                              val advanced = settingsAdvancedValues[category.name] ?: false
-                              val scrollState =
-                                remember(category.name) {
-                                  settingsScrollStates.getOrPut(category.name) {
-                                    ScrollState(settingsScrollPositions[category.name] ?: 0)
-                                  }
+                          FeedScreen(
+                            "发现",
+                            ui,
+                            vm,
+                            onOpen = { story -> openStoryInDetailPane(story, entry.id, false) },
+                            onSearch = { nav.navigate("search") },
+                            onOpenSection = { label ->
+                              nav.openDestination(
+                                DestinationTarget(
+                                  DestinationType.SECTION,
+                                  label.id,
+                                  label.name,
+                                  label.imageUrl,
+                                )
+                              )
+                            },
+                            isCurrentPage = isCurrentPage,
+                            paneResizeEpoch = paneResizeEpoch,
+                            selectedStoryIdentity = selectedStoryIdentity,
+                          )
+                        }
+                      }
+                      composable("games") { entry ->
+                        val isCurrentPage =
+                          nav.currentBackStackEntryAsState().value?.id == entry.id &&
+                            LocalPaneContentActive.current
+                        val steamGameSearchViewModel: SteamGameSearchViewModel =
+                          hiltViewModel(viewModelStoreOwner = entry)
+                        val steamGameSearch by
+                          steamGameSearchViewModel.state.collectAsStateWithLifecycle()
+                        LaunchedEffect(isCurrentPage) {
+                          if (!isCurrentPage) steamGameSearchViewModel.pause()
+                        }
+                        DisposableEffect(steamGameSearchViewModel) {
+                          onDispose { steamGameSearchViewModel.pause() }
+                        }
+                        SharedMotionPage(
+                          this@composable,
+                          entry.id,
+                          entry.id,
+                          route = entry.destination.route,
+                          currentRoute = nav.currentBackStackEntryAsState().value?.destination?.route,
+                          previousRoute = nav.previousBackStackEntry?.destination?.route,
+                          isCurrentPage = isCurrentPage,
+                          motionEnabled = motionEnabled,
+                          isRtl = isRtl,
+                        ) {
+                          FeedScreen(
+                            "游戏",
+                            ui,
+                            vm,
+                            onOpen = { story -> openStoryInDetailPane(story, entry.id, false) },
+                            onSearch = {},
+                            games = true,
+                            isCurrentPage = isCurrentPage,
+                            paneResizeEpoch = paneResizeEpoch,
+                            selectedStoryIdentity = selectedStoryIdentity,
+                            steamGameSearchState = steamGameSearch,
+                            onSteamGameQueryChange = steamGameSearchViewModel::updateQuery,
+                            onSteamGameSearchSubmit = steamGameSearchViewModel::submit,
+                            onSteamGameSearchClear = steamGameSearchViewModel::clear,
+                            onSteamGameSelect = { game -> vm.selectGame(game.appId, game.name) },
+                          )
+                        }
+                      }
+                      composable("dynamic") { entry ->
+                        val isCurrentPage =
+                          nav.currentBackStackEntryAsState().value?.id == entry.id &&
+                            LocalPaneContentActive.current
+                        SharedMotionPage(
+                          this@composable,
+                          entry.id,
+                          entry.id,
+                          route = entry.destination.route,
+                          currentRoute = nav.currentBackStackEntryAsState().value?.destination?.route,
+                          previousRoute = nav.previousBackStackEntry?.destination?.route,
+                          isCurrentPage = isCurrentPage,
+                          motionEnabled = motionEnabled,
+                          isRtl = isRtl,
+                        ) {
+                          DynamicFeedScreen(
+                            state =
+                              dynamicFeed.forAccountPresentation(
+                                account.session?.userId,
+                                account.revision,
+                                account.loadingSession,
+                              ),
+                            ui = ui,
+                            viewModel = dynamicFeedViewModel,
+                            isCurrentPage = isCurrentPage,
+                            onLogin = { nav.navigate("login") },
+                            onOpenStory = { story -> openStoryInDetailPane(story, entry.id, false) },
+                            selectedStoryIdentity = selectedStoryIdentity,
+                          )
+                        }
+                      }
+                      composable("saved") { entry ->
+                        val isCurrentPage =
+                          nav.currentBackStackEntryAsState().value?.id == entry.id &&
+                            LocalPaneContentActive.current
+                        SharedMotionPage(
+                          this@composable,
+                          entry.id,
+                          entry.id,
+                          route = entry.destination.route,
+                          currentRoute = nav.currentBackStackEntryAsState().value?.destination?.route,
+                          previousRoute = nav.previousBackStackEntry?.destination?.route,
+                          isCurrentPage = isCurrentPage,
+                          motionEnabled = motionEnabled,
+                          isRtl = isRtl,
+                        ) {
+                          AccountLibraryScreen(
+                            state = account,
+                            scrollChromeEnabled = ui.scrollChromeEnabled && ui.scrollChromeScope != "bottom",
+                            account = accountViewModel,
+                            noImages = ui.noImages,
+                            homeLayout = ui.homeLayout,
+                            isCurrentPage = isCurrentPage,
+                            selectedStoryIdentity = selectedStoryIdentity,
+                            isRoot = false,
+                            onLogin = { nav.navigate("login") },
+                            onBack = { nav.popBackStack() },
+                            onOpen = { s -> openStoryInDetailPane(s, entry.id, false) },
+                            onOpenSection = { label ->
+                              nav.openDestination(
+                                DestinationTarget(
+                                  DestinationType.SECTION,
+                                  label.id,
+                                  label.name,
+                                  label.imageUrl,
+                                )
+                              )
+                            },
+                          )
+                        }
+                      }
+                      composable("mine") { entry ->
+                        val isCurrentPage =
+                          nav.currentBackStackEntryAsState().value?.id == entry.id &&
+                            LocalPaneContentActive.current
+                        SharedMotionPage(
+                          this@composable,
+                          entry.id,
+                          entry.id,
+                          route = entry.destination.route,
+                          currentRoute = nav.currentBackStackEntryAsState().value?.destination?.route,
+                          previousRoute = nav.previousBackStackEntry?.destination?.route,
+                          isCurrentPage = isCurrentPage,
+                          motionEnabled = motionEnabled,
+                          isRtl = isRtl,
+                        ) {
+                          MineScreen(
+                            ui,
+                            vm,
+                            account,
+                            accountViewModel,
+                            onLogin = { nav.navigate("login") },
+                            onOpenFavorites = ::openAccountFavorites,
+                            onOpenOwnProfile = ::openAccountOwnProfile,
+                            onAccountHistory = { nav.navigate("account-history") },
+                            onOpenSettingsCategory = ::openSettingsCategory,
+                            selectedSettingsCategory =
+                              if (
+                                activeDetailBackStackEntry?.destination?.route ==
+                                  "settings/{category}"
+                              )
+                                SettingsCategory.entries.firstOrNull {
+                                  it.name ==
+                                    activeDetailBackStackEntry?.arguments?.getString("category")
                                 }
-                              LaunchedEffect(category.name, scrollState) {
-                                snapshotFlow { scrollState.value }
-                                  .collect { position ->
-                                    if (settingsScrollPositions[category.name] != position) {
-                                      settingsScrollPositions =
-                                        settingsScrollPositions + (category.name to position)
+                              else null,
+                            isCurrentPage = isCurrentPage,
+                          ) { s ->
+                            openStoryInDetailPane(s, entry.id, false)
+                          }
+                        }
+                      }
+                      registerContentRoutes(nav)
+                    }
+                  }
+                }
+              },
+              detailContent = { paneModifier, paneVisible, _ ->
+                CompositionLocalProvider(
+                  LocalPaneContentActive provides paneVisible,
+                  LocalArticleSplitHost provides splitEnabled,
+                ) {
+                  Box(
+                    paneModifier.then(if (paneVisible) Modifier else Modifier.clearAndSetSemantics {})
+                  ) {
+                    NavHost(
+                      detailNav,
+                      "detail-empty",
+                      Modifier.fillMaxSize(),
+                      enterTransition = { pageEnter(motionEnabled, isRtl, pageTransitionRecords) },
+                      exitTransition = { pageExit(motionEnabled, isRtl, pageTransitionRecords) },
+                      popEnterTransition = {
+                        pagePopEnter(motionEnabled, isRtl, pageTransitionRecords)
+                      },
+                      popExitTransition = {
+                        pagePopExit(motionEnabled, isRtl, pageTransitionRecords)
+                      },
+                      sizeTransform = { null },
+                    ) {
+                      composable("detail-empty") {}
+                      composable(
+                        "settings/{category}",
+                        arguments = listOf(navArgument("category") { type = NavType.StringType }),
+                      ) { entry ->
+                        val category =
+                          SettingsCategory.entries.firstOrNull {
+                            it.name == entry.arguments?.getString("category")
+                          }
+                        val currentEntry by detailNav.currentBackStackEntryAsState()
+                        val isCurrentPage =
+                          currentEntry?.id == entry.id && LocalPaneContentActive.current
+                        val isEntryActive by rememberUpdatedState(isCurrentPage)
+                        val latestDetailEntryId by
+                          rememberUpdatedState(detailNav.currentBackStackEntry?.id)
+                        val openDocument =
+                          rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
+                            uri ->
+                            if (pendingFontPickerEntryId == entry.id) {
+                              pendingFontPickerEntryId = null
+                              if (uri != null && isEntryActive && latestDetailEntryId == entry.id) {
+                                fontImportOwnerEntryId = entry.id
+                                fontImportObservedBusy = false
+                                vm.importReadingFont(uri)
+                              }
+                            }
+                          }
+                        val onBack = {
+                          if (pendingFontPickerEntryId == entry.id) {
+                            pendingFontPickerEntryId = null
+                          }
+                          detailNav.popBackStack()
+                          Unit
+                        }
+                        BackHandler(enabled = isCurrentPage, onBack = onBack)
+                        if (category == null) {
+                          ErrorPage("设置分类不存在", onBack, isCurrentPage)
+                        } else {
+                          SharedMotionPage(
+                            this@composable,
+                            entry.id,
+                            entry.id,
+                            route = entry.destination.route,
+                            currentRoute = currentEntry?.destination?.route,
+                            previousRoute = detailNav.previousBackStackEntry?.destination?.route,
+                            isCurrentPage = isCurrentPage,
+                            motionEnabled = motionEnabled,
+                            isRtl = isRtl,
+                          ) {
+                            Column(
+                              Modifier.fillMaxSize()
+                                .background(MaterialTheme.colorScheme.background)
+                                .pageInputGate(isCurrentPage)
+                                .testTag("settings-detail-${categoryTag(category)}")
+                            ) {
+                              if (category != SettingsCategory.LocalHistory) {
+                                PageTopBar(category.title, isRoot = false, onBack = onBack)
+                              }
+                              Box(Modifier.weight(1f).fillMaxWidth()) {
+                                val gatewayDraft = settingsGatewayDrafts[category.name] ?: ui.gateway
+                                val advanced = settingsAdvancedValues[category.name] ?: false
+                                val scrollState =
+                                  remember(category.name) {
+                                    settingsScrollStates.getOrPut(category.name) {
+                                      ScrollState(settingsScrollPositions[category.name] ?: 0)
                                     }
                                   }
+                                LaunchedEffect(category.name, scrollState) {
+                                  snapshotFlow { scrollState.value }
+                                    .collect { position ->
+                                      if (settingsScrollPositions[category.name] != position) {
+                                        settingsScrollPositions =
+                                          settingsScrollPositions + (category.name to position)
+                                      }
+                                    }
+                                }
+                                SettingsCategoryScreen(
+                                  category = category,
+                                  ui = ui,
+                                  gatewayValue = gatewayDraft,
+                                  advanced = advanced,
+                                  onGatewayChange = {
+                                    settingsGatewayDrafts =
+                                      settingsGatewayDrafts + (category.name to it)
+                                  },
+                                  onAdvancedChange = {
+                                    settingsAdvancedValues =
+                                      settingsAdvancedValues + (category.name to it)
+                                  },
+                                  onThemeChange = { vm.settings(theme = it) },
+                                  onHomeLayoutChange = vm::setHomeLayout,
+                                  onScrollChromeEnabledChange = vm::setScrollChromeEnabled,
+                                  onScrollChromeScopeChange = vm::setScrollChromeScope,
+                                  showTopBar = category == SettingsCategory.LocalHistory,
+                                  onAccentChange = vm::setAccent,
+                                  onMotionChange = vm::setMotionEnabled,
+                                  onNoImagesChange = { vm.settings(noImages = it) },
+                                  onGatewaySave = { vm.testGateway(gatewayDraft) },
+                                  onClearCache = vm::clearCache,
+                                  onOpenStory = { story ->
+                                    openStoryInDetailPane(story, entry.id, true)
+                                  },
+                                  onClearHistory = vm::clearHistory,
+                                  onRetryHistory = vm::retryHistory,
+                                  onBack = onBack,
+                                  onReadingPreferencesChange = vm::setReadingPreferences,
+                                  onImportFont = {
+                                    if (
+                                      !ui.fontBusy &&
+                                        pendingFontPickerEntryId == null &&
+                                        isEntryActive
+                                    ) {
+                                      pendingFontPickerEntryId = entry.id
+                                      openDocument.launch(arrayOf("*/*"))
+                                    }
+                                  },
+                                  onRemoveFont = vm::removeReadingFont,
+                                  onContentBlockingAction = vm::onContentBlockingAction,
+                                  fontPickerPending = pendingFontPickerEntryId == entry.id,
+                                  isCurrentPage = isCurrentPage,
+                                  scrollState = scrollState,
+                                )
                               }
-                              SettingsCategoryScreen(
-                                category = category,
-                                ui = ui,
-                                gatewayValue = gatewayDraft,
-                                advanced = advanced,
-                                onGatewayChange = {
-                                  settingsGatewayDrafts =
-                                    settingsGatewayDrafts + (category.name to it)
-                                },
-                                onAdvancedChange = {
-                                  settingsAdvancedValues =
-                                    settingsAdvancedValues + (category.name to it)
-                                },
-                                onThemeChange = { vm.settings(theme = it) },
-                                onHomeLayoutChange = vm::setHomeLayout,
-                                onAccentChange = vm::setAccent,
-                                onMotionChange = vm::setMotionEnabled,
-                                onScrollChromeEnabledChange = vm::setScrollChromeEnabled,
-                                onScrollChromeScopeChange = vm::setScrollChromeScope,
-                                onNoImagesChange = { vm.settings(noImages = it) },
-                                onGatewaySave = { vm.testGateway(gatewayDraft) },
-                                onClearCache = vm::clearCache,
-                                onOpenStory = { story ->
-                                  openStoryInDetailPane(story, entry.id, true)
-                                },
-                                onClearHistory = vm::clearHistory,
-                                onRetryHistory = vm::retryHistory,
-                                onBack = onBack,
-                                onReadingPreferencesChange = vm::setReadingPreferences,
-                                onImportFont = {
-                                  if (
-                                    !ui.fontBusy &&
-                                      pendingFontPickerEntryId == null &&
-                                      isEntryActive
-                                  ) {
-                                    pendingFontPickerEntryId = entry.id
-                                    openDocument.launch(arrayOf("*/*"))
-                                  }
-                                },
-                                onRemoveFont = vm::removeReadingFont,
-                                onContentBlockingAction = vm::onContentBlockingAction,
-                                fontPickerPending = pendingFontPickerEntryId == entry.id,
-                                isCurrentPage = isCurrentPage,
-                                scrollState = scrollState,
-                                showTopBar = category == SettingsCategory.LocalHistory,
-                              )
                             }
                           }
                         }
                       }
+                      registerContentRoutes(detailNav)
                     }
-                    registerContentRoutes(detailNav)
                   }
                 }
-              }
-            },
-            bottomBar = { _ ->
-              val route = nav.currentBackStackEntryAsState().value?.destination?.route
-              if (!rail && route in listOf("discover", "games", "dynamic", "mine")) {
-                HeyReadBottomBar(route.orEmpty(), motionEnabled) { target ->
-                  if (target != route) navigateRootTab(target)
+              },
+              bottomBar = { _ ->
+                val route = nav.currentBackStackEntryAsState().value?.destination?.route
+                if (!rail && route in listOf("discover", "games", "dynamic", "mine")) {
+                  HeyReadBottomBar(route.orEmpty(), motionEnabled) { target ->
+                    if (target != route) navigateRootTab(target)
+                  }
                 }
-              }
-            },
-          )
+              },
+            )
+          }
           if (rail) {
             androidx.compose.material3.NavigationRail(modifier = Modifier.padding(padding).width(80.dp).testTag("heyread-rail"), containerColor = androidx.compose.ui.graphics.Color.Transparent, windowInsets = WindowInsets(0, 0, 0, 0)) {
               Spacer(Modifier.weight(1f))
@@ -1220,6 +1217,8 @@ fun HeyReadNavigation(vm: AppViewModel) {
     }
   }
 }
+
+private val LocalArticleSplitHost = androidx.compose.runtime.compositionLocalOf { false }
 
 private val rootTabs =
     listOf(
@@ -1292,6 +1291,7 @@ internal fun SharedMotionPage(
   entryId: String,
   originId: String?,
   isDetail: Boolean = false,
+  slidePage: Boolean = true,
   route: String? = null,
   currentRoute: String? = null,
   previousRoute: String? = null,
@@ -1314,7 +1314,7 @@ internal fun SharedMotionPage(
         currentRoute = currentRoute,
         previousRoute = previousRoute,
         isCurrentPage = isCurrentPage,
-        motionEnabled = motionEnabled,
+        motionEnabled = motionEnabled && slidePage,
         isRtl = isRtl,
         transitionRecord = transitionRecord,
       ) {

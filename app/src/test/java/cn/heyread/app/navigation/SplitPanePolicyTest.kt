@@ -6,6 +6,21 @@ import org.junit.Test
 
 class SplitPanePolicyTest {
   @Test
+  fun gapSeparatesBothPanesAtEveryFrameWithoutResizingTheArticle() {
+    for (step in 0..100) {
+      val frame = splitPaneFrame(1200, 14, 400, step / 100f, split = true)
+      assertEquals(786, frame.articleWidth)
+      assertEquals(frame.listWidth + frame.dividerWidth, frame.articleLeft)
+      assertEquals(frame.articleLeft - 414, frame.articleOffset)
+      assertTrue(frame.dividerWidth in 0..14)
+    }
+    assertEquals(SplitPaneFrame(400, 14, 414, 786, 0),
+        splitPaneFrame(1200, 14, 400, 1f, split = true))
+    assertEquals(SplitPaneFrame(1200, 0, 0, 1200, 0),
+        splitPaneFrame(1200, 14, 400, 0f, split = false))
+  }
+
+  @Test
   fun defaultRatioAndMinimumWidthsRespectAvailableWidth() {
     val widths = splitPaneWidths(1200f)
 

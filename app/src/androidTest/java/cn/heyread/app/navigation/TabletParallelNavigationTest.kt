@@ -59,7 +59,7 @@ class TabletParallelNavigationTest {
                 it.right.value - it.left.value
             }
         assertTrue("the test exercises a wide tablet content area", layoutWidth >= 1200f)
-        compose.onNodeWithText("选择左侧内容").assertIsDisplayed()
+        compose.onNodeWithText("选择左侧内容").assertDoesNotExist()
         compose.onNodeWithTag("detail-cover-demo-1").assertDoesNotExist()
 
         val firstCard = cardTag(viewModel, "demo-1")
@@ -77,7 +77,7 @@ class TabletParallelNavigationTest {
 
         compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         compose.waitForIdle()
-        compose.onNodeWithText("选择左侧内容").assertIsDisplayed()
+        compose.onNodeWithText("选择左侧内容").assertDoesNotExist()
         compose.onNodeWithTag("detail-cover-demo-2").assertDoesNotExist()
 
         compose.onNodeWithTag(firstCard).performScrollTo().performClick()
@@ -85,7 +85,7 @@ class TabletParallelNavigationTest {
         compose.onNodeWithTag("root-tab-mine").performClick()
         compose.waitForIdle()
         compose.onNodeWithTag("page-title").assertTextEquals("我的")
-        compose.onNodeWithText("选择左侧内容").assertIsDisplayed()
+        compose.onNodeWithText("选择左侧内容").assertDoesNotExist()
         compose.onNodeWithTag("detail-cover-demo-1").assertDoesNotExist()
     }
 

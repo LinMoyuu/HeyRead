@@ -1,7 +1,9 @@
 package cn.heyread.app.navigation
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
@@ -9,10 +11,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -33,6 +38,91 @@ class TabletSplitPaneTest {
     @get:Rule val compose = createComposeRule()
 
     @Test
+    fun openingAndClosingAnimateTheListWidth() {
+        val open = androidx.compose.runtime.mutableStateOf(false)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            AdaptiveSplitPane(
+                savedLeftFraction = 0.4f, paneOpen = open.value, splitArticle = true,
+                bottomBarVisible = false, onFractionChanged = {},
+                mainContent = { modifier, _ -> Box(modifier.testTag("list-width")) },
+                detailContent = { modifier, _, _ -> Box(modifier) }, bottomBar = {},
+            )
+        }
+        fun width() = compose.onNodeWithTag("list-width").getBoundsInRoot().let { (it.right - it.left).value }
+        val full = width()
+        compose.runOnIdle { open.value = true }
+        compose.mainClock.advanceTimeBy(96)
+        val opening = width()
+        compose.mainClock.advanceTimeBy(400)
+        val narrow = width()
+        assertTrue(opening > narrow && opening < full)
+        compose.runOnIdle { open.value = false }
+        compose.mainClock.advanceTimeBy(96)
+        val closing = width()
+        assertTrue(closing > narrow && closing < full)
+        compose.mainClock.advanceTimeBy(400)
+        assertEquals(full, width(), 1f)
+    }
+
+    @Test
+    fun dividerBackgroundSeparatesBothPanesThroughoutTheAnimation() {
+        val open = androidx.compose.runtime.mutableStateOf(false)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            AdaptiveSplitPane(
+                savedLeftFraction = 0.4f, paneOpen = open.value, splitArticle = true,
+                bottomBarVisible = false, onFractionChanged = {},
+                mainContent = { modifier, _ ->
+                    Box(modifier.testTag("article-test-list").background(Color.Red))
+                },
+                detailContent = { modifier, _, _ ->
+                    Box(modifier.testTag("article-test-detail").background(Color.Black)) {
+                        Box(Modifier.width(8.dp).fillMaxHeight().background(Color.Green))
+                    }
+                },
+                bottomBar = {},
+            )
+        }
+        val layout = compose.onNodeWithTag("adaptive-pane-layout")
+        val bounds = layout.getBoundsInRoot()
+        val gap = SPLIT_PANE_DIVIDER_DP.dp
+        val expectedLeft = bounds.left + (bounds.right - bounds.left - gap) * 0.4f + gap
+        fun assertArticleEdge() {
+            val detail = compose.onNodeWithTag("article-test-detail").getBoundsInRoot()
+            val list = compose.onNodeWithTag("article-test-list").getBoundsInRoot()
+            val background = compose.onNodeWithTag("split-pane-divider-background").getBoundsInRoot()
+            assertEquals(list.right.value, background.left.value, 1f)
+            assertEquals(gap.value, (background.right - background.left).value, 1f)
+            assertEquals(background.right.value, detail.left.value, 1f)
+            assertEquals(bounds.right.value, detail.right.value, 1f)
+            val pixels = layout.captureToImage().toPixelMap()
+            fun pixelAt(x: androidx.compose.ui.unit.Dp) =
+                pixels[with(compose.density) { (x - bounds.left).roundToPx() }, pixels.height / 4]
+            assertEquals(Color.Green, pixelAt(detail.left + 2.dp))
+            val backgroundPixel = pixelAt(background.left + 2.dp)
+            assertTrue(backgroundPixel != Color.Red && backgroundPixel != Color.Green)
+        }
+        repeat(2) {
+            compose.runOnIdle { open.value = true }
+            compose.mainClock.advanceTimeBy(96)
+            val list = compose.onNodeWithTag("article-test-list").getBoundsInRoot()
+            assertTrue(list.right > expectedLeft - gap)
+            assertArticleEdge()
+            compose.mainClock.advanceTimeBy(400)
+            assertArticleEdge()
+            assertEquals(expectedLeft.value,
+                compose.onNodeWithTag("article-test-detail").getBoundsInRoot().left.value, 1f)
+            compose.runOnIdle { open.value = false }
+            compose.mainClock.advanceTimeBy(96)
+            assertArticleEdge()
+            compose.mainClock.advanceTimeBy(400)
+            assertEquals(bounds.right.value,
+                compose.onNodeWithTag("article-test-list").getBoundsInRoot().right.value, 1f)
+        }
+    }
+
+    @Test
     fun actualTabletWidthStartsAtOneToTwoAndDragReflowsTextAtBothLimits() {
         val mainLayout = AtomicReference<TextMeasure?>(null)
         val detailLayout = AtomicReference<TextMeasure?>(null)
@@ -48,7 +138,7 @@ class TabletSplitPaneTest {
                 AdaptiveSplitPane(
                     modifier = Modifier.fillMaxSize(),
                     savedLeftFraction = fraction.floatValue,
-                    paneOpen = false,
+                    paneOpen = true, splitArticle = true,
                     bottomBarVisible = false,
                     onFractionChanged = { fraction.floatValue = it },
                     mainContent = { modifier, _ ->
@@ -156,7 +246,7 @@ class TabletSplitPaneTest {
                 AdaptiveSplitPane(
                     modifier = Modifier.fillMaxSize(),
                     savedLeftFraction = fraction.floatValue,
-                    paneOpen = false,
+                    paneOpen = true, splitArticle = true,
                     bottomBarVisible = false,
                     onFractionChanged = { fraction.floatValue = it },
                     mainContent = { modifier, _ -> Box(modifier.testTag("semantic-main")) },
@@ -212,7 +302,7 @@ class TabletSplitPaneTest {
                     AdaptiveSplitPane(
                         modifier = Modifier.fillMaxSize(),
                         savedLeftFraction = fraction.floatValue,
-                        paneOpen = false,
+                        paneOpen = true, splitArticle = true,
                         bottomBarVisible = false,
                         onFractionChanged = { fraction.floatValue = it },
                         mainContent = { modifier, _ -> Box(modifier.testTag("resize-main")) },

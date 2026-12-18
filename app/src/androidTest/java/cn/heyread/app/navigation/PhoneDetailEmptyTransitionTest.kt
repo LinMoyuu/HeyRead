@@ -121,7 +121,7 @@ class PhoneDetailEmptyTransitionTest {
         }
         awaitTag("adaptive-pane-layout")
         advanceFrames(34)
-        compose.onNodeWithText("选择左侧内容").assertIsDisplayed()
+        compose.onNodeWithText("选择左侧内容").assertDoesNotExist()
 
         val card = "home-card-${viewModel.state.value.homeLayout.name}-demo-1"
         compose.mainClock.autoAdvance = false
@@ -141,7 +141,7 @@ class PhoneDetailEmptyTransitionTest {
 
         compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         advanceFrames(36)
-        compose.onNodeWithText("选择左侧内容").assertIsDisplayed()
+        compose.onNodeWithText("选择左侧内容").assertDoesNotExist()
         compose.onNodeWithTag("detail-cover-demo-1").assertDoesNotExist()
     }
 

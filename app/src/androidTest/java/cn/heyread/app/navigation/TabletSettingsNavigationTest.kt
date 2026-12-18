@@ -70,11 +70,11 @@ class TabletSettingsNavigationTest {
         compose.onNodeWithTag("root-tab-mine").performClick()
         awaitTag("mine-settings-root")
         compose.onNodeWithTag("mine-settings-root").assertIsDisplayed()
-        compose.onNodeWithText("选择左侧内容").assertIsDisplayed()
+        compose.onNodeWithText("选择左侧内容").assertDoesNotExist()
 
         clickOverviewCategory("settings-category-appearance")
         awaitTag("settings-detail-appearance")
-        compose.onNodeWithTag("mine-settings-root").assertIsDisplayed()
+        compose.onNodeWithTag("mine-settings-root").assertDoesNotExist()
         compose.onNodeWithTag("settings-detail-appearance").assertIsDisplayed()
 
         clickOverviewCategory("settings-category-data")
@@ -88,7 +88,7 @@ class TabletSettingsNavigationTest {
         compose.waitForIdle()
         compose.onNodeWithTag("mine-settings-root").assertIsDisplayed()
         compose.onNodeWithTag("settings-detail-data").assertDoesNotExist()
-        compose.onNodeWithText("选择左侧内容").assertIsDisplayed()
+        compose.onNodeWithText("选择左侧内容").assertDoesNotExist()
     }
 
     @Test
@@ -123,8 +123,10 @@ class TabletSettingsNavigationTest {
         compose.runOnIdle { width.floatValue = 1280f }
         compose.waitForIdle()
         compose.onNodeWithTag("settings-detail-data").assertIsDisplayed()
-        compose.onNodeWithTag("mine-settings-root").assertIsDisplayed()
+        compose.onNodeWithTag("mine-settings-root").assertDoesNotExist()
         compose.onNodeWithTag("settings-gateway").performScrollTo().assertExists()
+        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
         compose.onAllNodesWithTag("settings-category-appearance")[0].assertExists()
         compose.onAllNodesWithTag("settings-category-data")[0].assertExists()
     }
@@ -154,7 +156,7 @@ class TabletSettingsNavigationTest {
         compose.mainClock.advanceTimeBy(1_000)
         compose.waitForIdle()
         compose.onNodeWithTag("settings-detail-appearance").assertIsDisplayed()
-        compose.onNodeWithTag("mine-settings-root").assertIsDisplayed()
+        compose.onNodeWithTag("mine-settings-root").assertDoesNotExist()
         compose.mainClock.autoAdvance = true
         clickOverviewCategory("settings-category-data")
         awaitTag("settings-detail-data")
@@ -165,7 +167,7 @@ class TabletSettingsNavigationTest {
         compose.mainClock.advanceTimeBy(1_000)
         compose.waitForIdle()
         compose.onNodeWithTag("mine-settings-root").assertIsDisplayed()
-        compose.onNodeWithText("选择左侧内容").assertIsDisplayed()
+        compose.onNodeWithText("选择左侧内容").assertDoesNotExist()
         compose.onNodeWithTag("settings-detail-data").assertDoesNotExist()
     }
 
@@ -240,6 +242,11 @@ class TabletSettingsNavigationTest {
     }
 
     private fun clickOverviewCategory(tag: String) {
+        if (compose.onAllNodesWithTag("mine-settings-root").fetchSemanticsNodes().isEmpty()) {
+            compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            compose.mainClock.advanceTimeBy(600)
+            compose.waitForIdle()
+        }
         compose.onAllNodesWithTag(tag)[0].performScrollTo().performClick()
     }
 }
