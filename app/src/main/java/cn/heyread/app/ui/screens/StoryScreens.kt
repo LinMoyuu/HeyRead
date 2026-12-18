@@ -1,6 +1,8 @@
 package cn.heyread.app.ui.screens
 
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.lazy.staggeredgrid.*
+import cn.heyread.app.navigation.LocalPhotoCards
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.*
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -152,7 +154,7 @@ fun FeedScreen(
 ) {
   val feedTab = if (games) FeedTab.GAMES else FeedTab.DISCOVER
   val feed = if (games) ui.gamesFeed else ui.discoverFeed
-  val listState = rememberLazyListState()
+  val listState = rememberLazyStaggeredGridState()
   cancelSharedCoverOnScroll(
     listState,
     LocalSharedCoverEntryId.current,
@@ -192,7 +194,7 @@ fun FeedScreen(
       scope = ContentBlockingScope.FEED,
       identity = listIdentity,
       isCurrentPage = isCurrentPage,
-      listState = listState,
+      interactions = listState.interactionSource,
     )
   val visibleStories = blocking.items
   val homeLayoutGateSaver =
@@ -242,7 +244,7 @@ fun FeedScreen(
     blocking.canAutoPaginate,
   ) {
     snapshotFlow {
-        (listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1) to
+        (listState.layoutInfo.visibleItemsInfo.maxOfOrNull { it.index } ?: -1) to
           homeLayoutGate.suppressAutoPagination
       }
       .collect { (last, paginationSuppressed) ->
@@ -292,13 +294,12 @@ fun FeedScreen(
       },
       modifier = Modifier.weight(1f),
     ) {
-      LazyColumn(
+      ResponsiveFeedGrid(
         state = listState,
         modifier = Modifier.fillMaxSize().nestedScroll(chromeConnection).testTag("feed-story-list"),
         contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = topOverlayHeight + 20.dp, bottom = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
-        item {
+        feedHeader {
           Text(if (games) "游戏的另一面" else "今天，读点游戏故事", fontSize = 27.sp, fontWeight = FontWeight.Bold)
           Text(
             if (games) "精选游戏与官方社区公告" else "把值得读的游戏故事，慢慢读完。",
@@ -306,7 +307,7 @@ fun FeedScreen(
           )
         }
         if (feed.source == Source.DEMO)
-          item {
+          feedHeader {
             Surface(
               color = MaterialTheme.colorScheme.tertiaryContainer,
               shape = RoundedCornerShape(14.dp),
@@ -329,7 +330,7 @@ fun FeedScreen(
             }
           }
         if (games)
-          item(key = "steam-game-search") {
+          feedHeader(key = "steam-game-search") {
             SteamGameSearchSection(
               state = steamGameSearchState,
               noImages = ui.noImages,
@@ -344,7 +345,7 @@ fun FeedScreen(
             )
           }
         if (games)
-          item(key = "steam-selected-game") {
+          feedHeader(key = "steam-selected-game") {
             Text(
               feed.steamGameName?.let { "当前游戏：$it · AppID ${feed.steamAppId}" }
                 ?: "当前 Steam AppID：${feed.steamAppId}",
@@ -354,7 +355,7 @@ fun FeedScreen(
             )
           }
         if (games)
-          item {
+          feedHeader {
             Row(
               Modifier.horizontalScroll(rememberScrollState()),
               horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -382,7 +383,7 @@ fun FeedScreen(
             }
           }
         if (!games)
-          item {
+          feedHeader {
             Row(
               Modifier.horizontalScroll(rememberScrollState()),
               horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -402,18 +403,18 @@ fun FeedScreen(
             }
           }
         if (feed.loading)
-          item {
+          feedHeader {
             LinearProgressIndicator(
               Modifier.fillMaxWidth(),
               color = MaterialTheme.colorScheme.primary,
             )
           }
         if (blocking.loading || blocking.error != null || blocking.matchedCount > 0)
-          item(key = "content-blocking-notice-feed") { ContentBlockingNotice(blocking) }
+          feedHeader(key = "content-blocking-notice-feed") { ContentBlockingNotice(blocking) }
         if (feed.items.isEmpty() && feed.loading && feed.error == null && !blocking.loading)
-          item { FeedSkeletonCards(motion, isCurrentPage) }
+          feedHeader { FeedSkeletonCards(motion, isCurrentPage) }
         feed.error?.let {
-          item {
+          feedHeader {
             Surface(
               color = MaterialTheme.colorScheme.errorContainer,
               shape = RoundedCornerShape(16.dp),
@@ -448,7 +449,7 @@ fun FeedScreen(
           }
         }
         if (feed.items.isEmpty() && !feed.loading && feed.error == null && !blocking.loading)
-          item {
+          feedHeader {
             if (feed.source == Source.HEYBOX && feed.channel != Channel.RECOMMEND && feed.hasMore) {
               EmptyState("本页暂无${feed.channel.label}内容", "继续读取后续内容。", explicitLoadMore, "继续加载")
             } else if (games && feed.source == Source.STEAM) {
@@ -475,7 +476,7 @@ fun FeedScreen(
               )
           }
         if (visibleStories.isEmpty() && feed.items.isNotEmpty() && blocking.allBlocked)
-          item(key = "content-blocking-all-hidden-feed") {
+          feedHeader(key = "content-blocking-all-hidden-feed") {
             Text(
               "当前已加载内容均被屏蔽，可临时显示或继续手动加载。",
               modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
@@ -490,6 +491,7 @@ fun FeedScreen(
                 story,
                 ui.homeLayout,
                 featured = true,
+                photoCard = LocalPhotoCards.current,
                 noImages = ui.noImages,
                 onOpen = onOpen,
                 onOpenSection = onOpenSection,
@@ -505,6 +507,7 @@ fun FeedScreen(
               story,
               ui.homeLayout,
               featured = false,
+              photoCard = LocalPhotoCards.current,
               noImages = ui.noImages,
               onOpen = onOpen,
               onOpenSection = onOpenSection,
@@ -513,7 +516,7 @@ fun FeedScreen(
           }
         }
         if (feed.hasMore && feed.error == null)
-          item {
+          feedHeader {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
               if (feed.loadingMore)
                 CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
@@ -527,7 +530,7 @@ fun FeedScreen(
               }
             }
           }
-        item {
+        feedHeader {
           Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
               "内容来源：${sourceLabel(feed.source)}",
@@ -581,8 +584,13 @@ internal fun HomeStoryCard(
   onOpen: (Story) -> Unit,
   onOpenSection: ((ArticleLabel) -> Unit)? = null,
   selected: Boolean = false,
+  photoCard: Boolean = false,
 ) {
   val onBlockLongClick = rememberStoryCardBlockingLongClick(story)
+  if (photoCard) {
+    PhotoStoryCard(story, noImages, onOpen, onBlockLongClick)
+    return
+  }
   val hasCover = !noImages && !story.image.isNullOrBlank()
   val shape = RoundedCornerShape(20.dp)
   val cardModifier = Modifier.fillMaxWidth()
@@ -868,6 +876,7 @@ internal fun Cover(
   noImages: Boolean,
   modifier: Modifier = Modifier,
   showLabel: Boolean = false,
+  naturalAspect: Boolean = false,
 ) {
   val context = LocalContext.current
   val sharedOrigin = LocalSharedCoverOriginId.current
@@ -905,10 +914,18 @@ internal fun Cover(
         if (sharedEligible) endpoint.graphicsLayer { alpha = if (isHidden) 0f else 1f }
         else Modifier
       }
+  val frame = if (naturalAspect) {
+    var ratio by rememberSaveable(s.image) { mutableFloatStateOf(1f) }
+    val size = painter?.intrinsicSize
+    if (size != null && size != androidx.compose.ui.geometry.Size.Unspecified) {
+      SideEffect { ratio = photoAspectRatio(size.width, size.height) }
+    }
+    modifier.aspectRatio(ratio)
+  } else modifier
   Box(
-    modifier
+    frame
       .then(sharedModifier)
-      .clip(RoundedCornerShape(18.dp))
+      .clip(RoundedCornerShape(if (naturalAspect) 14.dp else 18.dp))
       .background(
         if (!noImages && imageState is AsyncImagePainter.State.Success) Color.Transparent
         else Color(0xFF272E39)
@@ -3222,6 +3239,8 @@ fun MineScreen(
       onOpenOwnProfile = onOpenOwnProfile,
       onThemeChange = { vm.settings(theme = it) },
       onHomeLayoutChange = vm::setHomeLayout,
+      onTabletLayoutChange = vm::setTabletLayout,
+      onWaterfallCardStyleChange = vm::setWaterfallCardStyle,
       onReadingPreferencesChange = vm::setReadingPreferences,
       onAccentChange = vm::setAccent,
       onMotionChange = vm::setMotionEnabled,
@@ -3297,5 +3316,55 @@ private fun StoryRowPreview() {
       true,
       onOpen = {},
     )
+  }
+}
+
+internal val LocalFeedDividerDragging = compositionLocalOf { false }
+
+internal fun waterfallColumnCount(widthDp: Float, spacingDp: Float, photo: Boolean): Int {
+  val minimum = if (photo) 180f else 208f
+  return ((widthDp + spacingDp) / (minimum + spacingDp)).toInt().coerceAtLeast(1)
+}
+
+@Composable
+internal fun ResponsiveFeedGrid(
+  state: androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState,
+  modifier: Modifier,
+  contentPadding: PaddingValues,
+  content: LazyStaggeredGridScope.() -> Unit,
+) {
+  val photo = LocalPhotoCards.current
+  val waterfall = cn.heyread.app.navigation.LocalWaterfall.current
+  val direction = LocalLayoutDirection.current
+  val dividerDragging = LocalFeedDividerDragging.current
+  val spacing = if (photo) 16.dp else 12.dp
+  BoxWithConstraints(modifier) {
+    val left = contentPadding.calculateLeftPadding(direction)
+    val right = contentPadding.calculateRightPadding(direction)
+    val measuredColumns =
+      if (waterfall) waterfallColumnCount((maxWidth - left - right).value, spacing.value, photo) else 1
+    var settledColumns by remember(waterfall, photo) { mutableIntStateOf(measuredColumns) }
+    if (!dividerDragging) SideEffect { settledColumns = measuredColumns }
+    val columns = if (waterfall && dividerDragging) settledColumns else measuredColumns
+    LazyVerticalStaggeredGrid(
+      columns = StaggeredGridCells.Fixed(columns),
+      state = state,
+      modifier = Modifier.fillMaxSize(),
+      contentPadding = PaddingValues(
+        start = if (direction == LayoutDirection.Ltr) left else right,
+        end = if (direction == LayoutDirection.Ltr) right else left,
+        top = contentPadding.calculateTopPadding(),
+        bottom = contentPadding.calculateBottomPadding(),
+      ),
+      horizontalArrangement = Arrangement.spacedBy(spacing),
+      verticalItemSpacing = if (photo) 20.dp else 10.dp,
+      content = content,
+    )
+  }
+}
+
+internal fun LazyStaggeredGridScope.feedHeader(key: Any? = null, content: @Composable () -> Unit) {
+  item(key = key, span = StaggeredGridItemSpan.FullLine) {
+    Column(Modifier.fillMaxWidth()) { content() }
   }
 }

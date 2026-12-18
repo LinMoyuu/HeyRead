@@ -75,6 +75,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.heyread.app.data.model.ArticleBlock
 import cn.heyread.app.data.model.ContentBlockingAction
+import cn.heyread.app.data.model.TabletLayout
+import cn.heyread.app.data.model.WaterfallCardStyle
 import cn.heyread.app.data.model.HomeLayout
 import cn.heyread.app.data.model.ReadingFont
 import cn.heyread.app.data.model.ReadingPreferences
@@ -116,6 +118,8 @@ fun MineSettingsContent(
   onAccountHistory: () -> Unit,
   onThemeChange: (String) -> Unit,
   onHomeLayoutChange: (HomeLayout) -> Unit,
+  onTabletLayoutChange: (TabletLayout) -> Unit = {},
+  onWaterfallCardStyleChange: (WaterfallCardStyle) -> Unit = {},
   onAccentChange: (String) -> Unit,
   onMotionChange: (Boolean) -> Unit,
   onNoImagesChange: (Boolean) -> Unit,
@@ -181,6 +185,8 @@ fun MineSettingsContent(
             onAdvancedChange = { advanced = it },
             onThemeChange = onThemeChange,
             onHomeLayoutChange = onHomeLayoutChange,
+            onTabletLayoutChange = onTabletLayoutChange,
+            onWaterfallCardStyleChange = onWaterfallCardStyleChange,
             onAccentChange = onAccentChange,
             onMotionChange = onMotionChange,
             onScrollChromeEnabledChange = onScrollChromeEnabledChange,
@@ -441,6 +447,8 @@ fun SettingsCategoryScreen(
   onAdvancedChange: (Boolean) -> Unit,
   onThemeChange: (String) -> Unit,
   onHomeLayoutChange: (HomeLayout) -> Unit,
+  onTabletLayoutChange: (TabletLayout) -> Unit = {},
+  onWaterfallCardStyleChange: (WaterfallCardStyle) -> Unit = {},
   onAccentChange: (String) -> Unit,
   onMotionChange: (Boolean) -> Unit,
   onNoImagesChange: (Boolean) -> Unit,
@@ -497,6 +505,8 @@ fun SettingsCategoryScreen(
             ui,
             onThemeChange,
             onHomeLayoutChange,
+            onTabletLayoutChange,
+            onWaterfallCardStyleChange,
             onAccentChange,
             onMotionChange,
             onScrollChromeEnabledChange,
@@ -887,6 +897,8 @@ private fun AppearanceSettings(
   ui: UiState,
   onThemeChange: (String) -> Unit,
   onHomeLayoutChange: (HomeLayout) -> Unit,
+  onTabletLayoutChange: (TabletLayout) -> Unit = {},
+  onWaterfallCardStyleChange: (WaterfallCardStyle) -> Unit = {},
   onAccentChange: (String) -> Unit,
   onMotionChange: (Boolean) -> Unit,
   onScrollChromeEnabledChange: (Boolean) -> Unit,
@@ -927,6 +939,30 @@ private fun AppearanceSettings(
         subtitle = layout.description,
       ) {
         onHomeLayoutChange(layout)
+      }
+    }
+  }
+  SettingsGroup {
+    SectionLabel("平板横屏布局")
+    TabletLayout.entries.forEach { layout ->
+      OptionRow(
+        "settings-tablet-layout-${layout.storedValue}",
+        layout.title,
+        ui.tabletLayout == layout,
+        subtitle = layout.description,
+      ) { onTabletLayoutChange(layout) }
+    }
+  }
+  if (ui.tabletLayout == TabletLayout.WATERFALL) {
+    SettingsGroup {
+      SectionLabel("瀑布流卡片样式")
+      WaterfallCardStyle.entries.forEach { style ->
+        OptionRow(
+          "settings-waterfall-style-${style.storedValue}",
+          style.title,
+          ui.waterfallCardStyle == style,
+          subtitle = style.description,
+        ) { onWaterfallCardStyleChange(style) }
       }
     }
   }

@@ -786,7 +786,8 @@ fun HeyReadNavigation(vm: AppViewModel) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
           val tablet = maxWidth > maxHeight && maxHeight >= 600.dp
           val rail = tablet && rootRoute in listOf("discover", "games", "dynamic", "mine")
-          val splitEnabled = tablet
+          val waterfall = tablet && ui.tabletLayout == cn.heyread.app.data.model.TabletLayout.WATERFALL
+          val splitEnabled = tablet && !waterfall
           val splitArticle = splitEnabled && detailRouteName?.startsWith("detail/") == true
           SideEffect {
             if (currentSplit != splitArticle) {
@@ -794,7 +795,16 @@ fun HeyReadNavigation(vm: AppViewModel) {
               paneResizeEpoch++
             }
           }
-          run {
+          val photoCards = waterfall && ui.waterfallCardStyle == cn.heyread.app.data.model.WaterfallCardStyle.PHOTO
+          var previousLayout by rememberSaveable { mutableStateOf(ui.tabletLayout.name + photoCards) }
+          val layoutKey = ui.tabletLayout.name + photoCards
+          SideEffect {
+            if (previousLayout != layoutKey) {
+              previousLayout = layoutKey
+              paneResizeEpoch++
+            }
+          }
+          CompositionLocalProvider(LocalWaterfall provides waterfall, LocalPhotoCards provides photoCards) {
             AdaptiveSplitPane(
               splitArticle = splitEnabled && (!detailPaneOpen || splitArticle),
               modifier = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).padding(start = if (rail) 80.dp else 0.dp),
@@ -818,6 +828,7 @@ fun HeyReadNavigation(vm: AppViewModel) {
               mainContent = { paneModifier, paneVisible ->
                 CompositionLocalProvider(
                   LocalPaneContentActive provides paneVisible,
+                  cn.heyread.app.ui.screens.LocalFeedDividerDragging provides resizingPanes,
                 ) {
                   Box(
                     paneModifier.then(if (paneVisible) Modifier else Modifier.clearAndSetSemantics {})
@@ -1146,6 +1157,8 @@ fun HeyReadNavigation(vm: AppViewModel) {
                                   },
                                   onThemeChange = { vm.settings(theme = it) },
                                   onHomeLayoutChange = vm::setHomeLayout,
+                                  onTabletLayoutChange = vm::setTabletLayout,
+                                  onWaterfallCardStyleChange = vm::setWaterfallCardStyle,
                                   onScrollChromeEnabledChange = vm::setScrollChromeEnabled,
                                   onScrollChromeScopeChange = vm::setScrollChromeScope,
                                   showTopBar = category == SettingsCategory.LocalHistory,
@@ -1220,6 +1233,8 @@ fun HeyReadNavigation(vm: AppViewModel) {
 
 private val LocalArticleSplitHost = androidx.compose.runtime.compositionLocalOf { false }
 
+internal val LocalPhotoCards = androidx.compose.runtime.compositionLocalOf { false }
+internal val LocalWaterfall = androidx.compose.runtime.compositionLocalOf { false }
 private val rootTabs =
     listOf(
       Triple("discover", "发现", Icons.Filled.Home),

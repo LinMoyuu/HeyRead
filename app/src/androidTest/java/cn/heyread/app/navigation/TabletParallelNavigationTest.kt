@@ -24,6 +24,8 @@ import cn.heyread.app.data.local.LibraryStore
 import cn.heyread.app.data.local.RecordsTestRule
 import cn.heyread.app.data.model.HomeLayout
 import cn.heyread.app.data.model.Source
+import cn.heyread.app.data.model.TabletLayout
+import cn.heyread.app.data.model.WaterfallCardStyle
 import cn.heyread.app.viewmodel.AppViewModel
 import cn.heyread.app.viewmodel.FeedTab
 import org.junit.After
@@ -44,6 +46,30 @@ class TabletParallelNavigationTest {
     fun clearTestViewModel() {
         compose.activityRule.scenario.onActivity { testViewModelStore?.clear() }
         testViewModelStore = null
+    }
+
+    @Test
+    fun centeredRailAndPhotoCardsSwitchBackToClassic() {
+        val vm = prepareDemoViewModel()
+        vm.setTabletLayout(TabletLayout.WATERFALL)
+        vm.setWaterfallCardStyle(WaterfallCardStyle.PHOTO)
+        compose.setContent {
+            Box(Modifier.width(1280.dp).fillMaxHeight()) { HeyReadNavigation(vm) }
+        }
+        awaitTag("heyread-rail")
+        awaitTag("home-card-photo-demo-1")
+        val rail = compose.onNodeWithTag("heyread-rail").getBoundsInRoot()
+        val first = compose.onNodeWithTag("root-tab-discover").getBoundsInRoot()
+        val last = compose.onNodeWithTag("root-tab-mine").getBoundsInRoot()
+        assertEquals((first.top - rail.top).value, (rail.bottom - last.bottom).value, 2f)
+        compose.onNodeWithTag("home-cover-demo-1").assertDoesNotExist()
+        compose.onNodeWithTag("home-card-photo-demo-1").performScrollTo().performClick()
+        awaitTag("detail-cover-demo-1")
+        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        awaitTag("home-card-photo-demo-1")
+        vm.setWaterfallCardStyle(WaterfallCardStyle.CLASSIC)
+        awaitTag(cardTag(vm, "demo-1"))
+        compose.onNodeWithTag("home-card-photo-demo-1").assertDoesNotExist()
     }
 
     @Test
@@ -168,11 +194,12 @@ class TabletParallelNavigationTest {
             feed.source == Source.DEMO && feed.items.size == 3 && !feed.loading
         }
         viewModel.setMotionEnabled(false)
+        viewModel.setTabletLayout(TabletLayout.STRETCH)
         viewModel.setHomeLayout(HomeLayout.A)
         viewModel.settings(noImages = true)
         compose.waitUntil(10_000) {
             val state = viewModel.state.value
-            !state.motionEnabled && state.homeLayout == HomeLayout.A && state.noImages
+            state.tabletLayout == TabletLayout.STRETCH && !state.motionEnabled && state.homeLayout == HomeLayout.A && state.noImages
         }
         assertEquals(Source.DEMO, viewModel.state.value.discoverFeed.source)
         return viewModel

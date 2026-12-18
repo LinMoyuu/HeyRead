@@ -82,7 +82,7 @@ val LocalPageLayerTranslationX =
 @Composable
 fun rememberFirstVisibleBatch(
     identity: String,
-    listState: LazyListState,
+    listState: androidx.compose.foundation.gestures.ScrollableState,
     candidateKeys: Set<String>,
     enabled: Boolean = true,
 ): FirstVisibleBatch {
@@ -91,7 +91,14 @@ fun rememberFirstVisibleBatch(
   LaunchedEffect(identity, listState, candidateKeys) {
     if (encodedBatch == null && candidateKeys.isNotEmpty()) {
       val visible =
-          snapshotFlow { listState.layoutInfo.visibleItemsInfo.map { it.key.toString() } }
+          snapshotFlow {
+            when (listState) {
+              is LazyListState -> listState.layoutInfo.visibleItemsInfo.map { it.key.toString() }
+              is androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState ->
+                listState.layoutInfo.visibleItemsInfo.map { it.key.toString() }
+              else -> emptyList()
+            }
+          }
               .map { keys -> keys.filter { it in candidateKeys }.distinct() }
               .first { it.isNotEmpty() }
       if (encodedBatch == null) encodedBatch = visible.take(6).joinToString("\n")
@@ -108,7 +115,7 @@ fun rememberFirstVisibleBatch(
 data class FirstVisibleBatch(
     val keys: List<String>,
     val ready: Boolean,
-    val listState: LazyListState? = null,
+    val listState: androidx.compose.foundation.gestures.ScrollableState? = null,
     val candidates: Set<String> = emptySet(),
 )
 

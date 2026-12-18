@@ -70,6 +70,7 @@ fun rememberContentBlockingList(
   identity: String,
   isCurrentPage: Boolean,
   listState: LazyListState? = null,
+  interactions: androidx.compose.foundation.interaction.InteractionSource? = listState?.interactionSource,
 ): ContentBlockingListState {
   val context = LocalContentBlockingContext.current
   val projection =
@@ -95,8 +96,8 @@ fun rememberContentBlockingList(
       lastHadMatches = projection.matchedCount > 0
     }
   }
-  LaunchedEffect(listState, scope, identity, context.sessionKey) {
-    listState?.interactionSource?.interactions?.collect { interaction ->
+  LaunchedEffect(interactions, scope, identity, context.sessionKey) {
+    interactions?.interactions?.collect { interaction ->
       if (interaction is DragInteraction.Start) {
         autoPaginationSuppressed = false
       }

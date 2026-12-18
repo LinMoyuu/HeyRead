@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -86,7 +86,7 @@ internal fun rememberScrollChromeState(
 @Composable
 internal fun rememberScrollChromeConnection(
   chrome: ScrollChromeState?,
-  listState: LazyListState,
+  listState: ScrollableState,
   active: Boolean,
   refreshing: Boolean,
 ): NestedScrollConnection =

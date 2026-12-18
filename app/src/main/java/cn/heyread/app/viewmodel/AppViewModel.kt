@@ -72,6 +72,8 @@ data class UiState(
   val motionEnabled: Boolean = true,
   val scrollChromeEnabled: Boolean = true,
   val scrollChromeScope: String = DEFAULT_SCROLL_CHROME_SCOPE,
+  val waterfallCardStyle: WaterfallCardStyle = WaterfallCardStyle.CLASSIC,
+  val tabletLayout: TabletLayout = TabletLayout.WATERFALL,
   val homeLayout: HomeLayout = HomeLayout.A,
   val readingPreferences: ReadingPreferences = ReadingPreferences(),
   val importedFonts: List<ImportedReadingFont> = emptyList(),
@@ -104,6 +106,7 @@ class AppViewModel @Inject constructor(
   private val repository = storyRepositoryCreator.create { _gateway }
   private val feedConfigurationReady = CompletableDeferred<Unit>()
   private val _state = MutableStateFlow(UiState(historyLoading = true))
+  private val tabletLayoutWriteMutex = Mutex()
   private val homeLayoutReady = CompletableDeferred<Unit>()
   private val readingPreferencesReady = CompletableDeferred<Unit>()
   private val contentBlockingReady = CompletableDeferred<Unit>()
@@ -317,11 +320,15 @@ class AppViewModel @Inject constructor(
       try {
         store.removeLegacyFavorites()
         _gateway = store.getGateway()
+        val storedCardStyle = store.getWaterfallCardStyle()
+        val storedTabletLayout = store.getTabletLayout()
         val storedHomeLayout = store.getHomeLayout()
         store.cleanupUnreferencedReadingFonts()
         persistedHomeLayout = storedHomeLayout
         _state.update { current ->
           current.copy(
+            waterfallCardStyle = storedCardStyle,
+            tabletLayout = storedTabletLayout,
             homeLayout =
               if (homeLayoutWriteGeneration == 0L) storedHomeLayout else current.homeLayout,
             gateway = _gateway,
@@ -1097,6 +1104,38 @@ class AppViewModel @Inject constructor(
       "所选导入字体不存在" -> "所选字体已不存在，请重新选择。"
       else -> "字体导入失败，请检查所选文件后重试。"
     }
+
+  fun setTabletLayout(value: TabletLayout) {
+    viewModelScope.launch {
+      try {
+        homeLayoutReady.await()
+        tabletLayoutWriteMutex.withLock {
+          store.setTabletLayout(value)
+          _state.update { it.copy(tabletLayout = value, settingsNotice = null) }
+        }
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        _state.update { it.copy(settingsNotice = "平板横屏布局保存失败，请重试。") }
+      }
+    }
+  }
+
+  fun setWaterfallCardStyle(value: WaterfallCardStyle) {
+    viewModelScope.launch {
+      try {
+        homeLayoutReady.await()
+        tabletLayoutWriteMutex.withLock {
+          store.setWaterfallCardStyle(value)
+          _state.update { it.copy(waterfallCardStyle = value, settingsNotice = null) }
+        }
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        _state.update { it.copy(settingsNotice = "瀑布流卡片样式保存失败，请重试。") }
+      }
+    }
+  }
 
   fun setHomeLayout(value: HomeLayout) {
     if (

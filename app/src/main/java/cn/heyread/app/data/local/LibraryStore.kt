@@ -96,6 +96,8 @@ class LibraryStore internal constructor(
   private val scrollChromeScope = stringPreferencesKey("scroll_chrome_scope")
   private val noImages = booleanPreferencesKey("no_images")
   private val gateway = stringPreferencesKey("gateway")
+  private val waterfallCardStyle = stringPreferencesKey("waterfall_card_style")
+  private val tabletLayout = stringPreferencesKey("tablet_landscape_layout")
   private val homeLayout = stringPreferencesKey("home_layout")
   private val contentBlockingConfigKey = stringPreferencesKey("content_blocking_config")
   private val readingFontSize = floatPreferencesKey("reading_font_size")
@@ -433,6 +435,20 @@ class LibraryStore internal constructor(
       }
       checkNotNull(result)
     }
+
+  suspend fun getWaterfallCardStyle(): WaterfallCardStyle =
+    WaterfallCardStyle.fromStoredValue(preferencesStore.data.first()[waterfallCardStyle])
+
+  suspend fun setWaterfallCardStyle(value: WaterfallCardStyle) {
+    preferencesStore.edit { it[waterfallCardStyle] = value.storedValue }
+  }
+
+  suspend fun getTabletLayout(): TabletLayout =
+    TabletLayout.fromStoredValue(preferencesStore.data.first()[tabletLayout])
+
+  suspend fun setTabletLayout(value: TabletLayout) {
+    preferencesStore.edit { it[tabletLayout] = value.storedValue }
+  }
 
   suspend fun getHomeLayout(): HomeLayout =
     HomeLayout.fromStoredValue(preferencesStore.data.first()[homeLayout])

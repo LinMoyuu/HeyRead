@@ -1,5 +1,7 @@
 package cn.heyread.app.ui.screens
 
+import androidx.compose.foundation.lazy.staggeredgrid.*
+import cn.heyread.app.navigation.LocalPhotoCards
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,7 +21,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -114,14 +115,14 @@ fun DynamicFeedScreen(
     var observedPaneResizeEpoch by remember { mutableStateOf(paneResizeEpoch) }
     val currentPaneResizeEpoch by rememberUpdatedState(paneResizeEpoch)
     val currentHomeLayout by rememberUpdatedState(ui.homeLayout)
-    val recommendationsListState = rememberLazyListState()
+    val recommendationsListState = rememberLazyStaggeredGridState()
     val followingListState =
-      key(state.accountUserId, state.sessionRevision) { rememberLazyListState() }
+      key(state.accountUserId, state.sessionRevision) { rememberLazyStaggeredGridState() }
     val followedUsersScrollState =
       key(state.accountUserId, state.sessionRevision) { rememberLazyListState() }
     val authorListStates =
       remember(state.accountUserId, state.sessionRevision) {
-        LinkedHashMap<String, LazyListState>()
+        LinkedHashMap<String, LazyStaggeredGridState>()
       }
     var savedAuthorListPositions by
       rememberSaveable(
@@ -147,7 +148,7 @@ fun DynamicFeedScreen(
         authorListStates
           .getOrPut(scopeKey) {
             val saved = savedAuthorListPositions[scopeKey]
-            LazyListState(saved?.first ?: 0, saved?.second ?: 0)
+            LazyStaggeredGridState(saved?.first ?: 0, saved?.second ?: 0)
           }
           .also {
             while (authorListStates.size > DynamicFeedViewModel.MAX_AUTHOR_SCOPES * 2) {
@@ -281,7 +282,7 @@ fun DynamicFeedScreen(
         scope = ContentBlockingScope.FEED,
         identity = "dynamic:recommended",
         isCurrentPage = isCurrentPage && state.mode == DynamicFeedMode.RECOMMENDED,
-        listState = recommendationsListState,
+        interactions = recommendationsListState.interactionSource,
       )
     val followedStories =
       if (state.selectedAuthor != null) state.selectedAuthorContent?.stories.orEmpty()
@@ -299,7 +300,7 @@ fun DynamicFeedScreen(
         scope = ContentBlockingScope.FEED,
         identity = followedIdentity,
         isCurrentPage = isCurrentPage && state.mode == DynamicFeedMode.FOLLOWING,
-        listState = followedListState,
+        interactions = followedListState.interactionSource,
       )
     val currentRecommendationBlocking by rememberUpdatedState(recommendationBlocking)
     val currentFollowedBlocking by rememberUpdatedState(followedBlocking)
@@ -337,7 +338,7 @@ fun DynamicFeedScreen(
       snapshotFlow {
           val layoutChanged = currentActiveGate.observedLayout != currentHomeLayout
           val paneResizePending = currentPaneResizeEpoch > observedPaneResizeEpoch
-          (listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1) to
+          (listState.layoutInfo.visibleItemsInfo.maxOfOrNull { it.index } ?: -1) to
             (currentActiveGate.suppressAutoPagination || layoutChanged || paneResizePending)
         }
         .collect { (last, paginationSuppressed) ->
@@ -465,7 +466,7 @@ fun DynamicFeedScreen(
                 topOverlayHeight = topOverlayHeight,
                 chromeConnection = chromeConnection,
                 header = {
-                  item(key = "dynamic-followed-users") {
+                  feedHeader(key = "dynamic-followed-users") {
                     FollowedUsersHeader(
                       state = state.followedUsers,
                       noImages = ui.noImages,
@@ -476,7 +477,7 @@ fun DynamicFeedScreen(
                     )
                   }
                   if (state.selectedAuthor != null) {
-                    item(key = "dynamic-author-heading") {
+                    feedHeader(key = "dynamic-author-heading") {
                       AuthorFeedHeading(
                         author = state.selectedAuthor,
                         feedType = state.selectedAuthorFeedType,
@@ -576,7 +577,7 @@ fun DynamicFeedScreen(
 private fun RecommendedFeedList(
   state: FeedPageState,
   ui: UiState,
-  listState: androidx.compose.foundation.lazy.LazyListState,
+  listState: LazyStaggeredGridState,
   modifier: Modifier,
   displayWidth: Int,
   topOverlayHeight: Dp,
@@ -602,7 +603,7 @@ private fun RecommendedFeedList(
     },
     modifier = modifier.testTag("dynamic-recommend-list"),
   ) {
-    LazyColumn(
+    ResponsiveFeedGrid(
       state = listState,
       modifier = Modifier.fillMaxSize().nestedScroll(chromeConnection),
       contentPadding = PaddingValues(
@@ -611,9 +612,8 @@ private fun RecommendedFeedList(
         top = topOverlayHeight + 12.dp,
         bottom = 12.dp,
       ),
-      verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-      item(key = "dynamic-recommend-source") {
+      feedHeader(key = "dynamic-recommend-source") {
         Text(
           "来自小黑盒公开推荐",
           color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -621,10 +621,10 @@ private fun RecommendedFeedList(
         )
       }
       if (blocking.loading || blocking.error != null || blocking.matchedCount > 0) {
-        item(key = "dynamic-recommend-blocking-notice") { ContentBlockingNotice(blocking) }
+        feedHeader(key = "dynamic-recommend-blocking-notice") { ContentBlockingNotice(blocking) }
       }
       state.error?.let { error ->
-        item(key = "dynamic-recommend-error") {
+        feedHeader(key = "dynamic-recommend-error") {
           Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(error, color = MaterialTheme.colorScheme.error)
             TextButton(onClick = { viewModel.retryRecommendations(displayWidth) }) { Text("重试") }
@@ -632,10 +632,10 @@ private fun RecommendedFeedList(
         }
       }
       if (state.loading && state.items.isEmpty()) {
-        item(key = "dynamic-recommend-loading") { LoadingIndicator("dynamic-recommend-loading") }
+        feedHeader(key = "dynamic-recommend-loading") { LoadingIndicator("dynamic-recommend-loading") }
       }
       if (!state.loading && state.error == null && state.items.isEmpty()) {
-        item(key = "dynamic-recommend-empty") {
+        feedHeader(key = "dynamic-recommend-empty") {
           Text("暂无推荐内容", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
       }
@@ -661,12 +661,12 @@ private fun RecommendedFeedList(
 private fun FollowedFeedList(
   state: cn.heyread.app.viewmodel.DynamicActivityFeedState,
   ui: UiState,
-  listState: androidx.compose.foundation.lazy.LazyListState,
+  listState: LazyStaggeredGridState,
   modifier: Modifier,
   isRefreshing: Boolean,
   topOverlayHeight: Dp,
   chromeConnection: NestedScrollConnection,
-  header: LazyListScope.() -> Unit,
+  header: LazyStaggeredGridScope.() -> Unit,
   onRefresh: () -> Unit,
   onRetry: () -> Unit,
   onLoadMore: () -> Unit,
@@ -695,7 +695,7 @@ private fun FollowedFeedList(
     },
     modifier = modifier.testTag("dynamic-follow-list"),
   ) {
-    LazyColumn(
+    ResponsiveFeedGrid(
       state = listState,
       modifier = Modifier.fillMaxSize().nestedScroll(chromeConnection),
       contentPadding = PaddingValues(
@@ -704,10 +704,9 @@ private fun FollowedFeedList(
         top = topOverlayHeight + 12.dp,
         bottom = 12.dp,
       ),
-      verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
       header()
-      item(key = "dynamic-follow-source") {
+      feedHeader(key = "dynamic-follow-source") {
         Text(
           if (authorSelected) {
             if (authorContent?.feedType == DestinationFeedType.MOMENTS) "来自作者的公开动态" else "来自作者的公开投稿"
@@ -720,10 +719,10 @@ private fun FollowedFeedList(
         )
       }
       if (blocking.loading || blocking.error != null || blocking.matchedCount > 0) {
-        item(key = "dynamic-follow-blocking-notice") { ContentBlockingNotice(blocking) }
+        feedHeader(key = "dynamic-follow-blocking-notice") { ContentBlockingNotice(blocking) }
       }
       (authorContent?.error ?: if (!authorSelected) state.error else null)?.let { error ->
-        item(key = if (authorSelected) "dynamic-author-error" else "dynamic-follow-error") {
+        feedHeader(key = if (authorSelected) "dynamic-author-error" else "dynamic-follow-error") {
           Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(error, color = MaterialTheme.colorScheme.error)
             TextButton(onClick = if (authorSelected) onAuthorRetry else onRetry) { Text("重试") }
@@ -731,7 +730,7 @@ private fun FollowedFeedList(
         }
       }
       if (authorContent?.captchaRequired == true) {
-        item(key = "dynamic-author-captcha-required") {
+        feedHeader(key = "dynamic-author-captcha-required") {
           Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("小黑盒要求完成验证后才能读取当前内容。", color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (authorContent.captchaVerifying) {
@@ -761,7 +760,7 @@ private fun FollowedFeedList(
       val hasMore = activeAuthorContent?.hasMore ?: if (authorSelected) false else state.hasMore
       val loadingMore = activeAuthorContent?.loadingMore ?: false
       if (loading && stories.isEmpty()) {
-        item(key = if (authorSelected) "dynamic-author-loading" else "dynamic-follow-loading") {
+        feedHeader(key = if (authorSelected) "dynamic-author-loading" else "dynamic-follow-loading") {
           LoadingIndicator(
             if (authorSelected) "dynamic-author-loading" else "dynamic-follow-loading"
           )
@@ -773,7 +772,7 @@ private fun FollowedFeedList(
           rawStories.isEmpty() &&
           activeAuthorContent?.captchaRequired != true
       ) {
-        item(key = if (authorSelected) "dynamic-author-empty" else "dynamic-follow-empty") {
+        feedHeader(key = if (authorSelected) "dynamic-author-empty" else "dynamic-follow-empty") {
           Text(
             if (authorSelected) "暂无内容" else "关注动态为空",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1040,23 +1039,24 @@ private fun DynamicFeedCard(
     story = story,
     layout = ui.homeLayout,
     featured = index == 0,
+    photoCard = LocalPhotoCards.current,
     noImages = ui.noImages,
     onOpen = onOpenStory,
     selected = "${story.source}:${story.id}" == selectedStoryIdentity,
   )
 }
 
-private fun LazyListScope.addFeedLoadMore(
+private fun LazyStaggeredGridScope.addFeedLoadMore(
   loading: Boolean,
   visible: Boolean,
   onLoadMore: () -> Unit,
 ) {
   if (loading) {
-    item(key = "dynamic-feed-load-more-loading") {
+    feedHeader(key = "dynamic-feed-load-more-loading") {
       LoadingIndicator("dynamic-feed-load-more-loading")
     }
   } else if (visible) {
-    item(key = "dynamic-feed-load-more") {
+    feedHeader(key = "dynamic-feed-load-more") {
       TextButton(onClick = onLoadMore, modifier = Modifier.fillMaxWidth()) { Text("加载更多") }
     }
   }
