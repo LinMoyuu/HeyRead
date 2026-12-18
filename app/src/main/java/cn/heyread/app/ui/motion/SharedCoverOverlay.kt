@@ -629,7 +629,8 @@ internal class SharedCoverCoordinator {
         active.painter == null)
         return false
     return if (active.direction == SharedCoverDirection.Forward) {
-      if (isDetail) active.targetEntryId == entryId else active.sourceEntryId == entryId
+      // The overlay animates a copy. Keep the original cover in the feed.
+      isDetail && active.targetEntryId == entryId
     } else {
       if (isDetail) active.sourceEntryId == entryId else active.targetEntryId == entryId
     }

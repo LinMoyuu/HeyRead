@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.layout.ContentScale
@@ -42,6 +43,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import cn.heyread.app.ui.saveTargetCacheScreenshot
 import cn.heyread.app.ui.screens.storyCoverSharedIdentity
 import cn.heyread.app.ui.theme.HeyReadTheme
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -52,6 +54,26 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class SharedCoverTransitionTest {
   @get:Rule val compose = createComposeRule()
+
+  @Test
+  fun openingArticleKeepsOriginalFeedCoverVisibleBeforeAndDuringOverlay() {
+    val coordinator = SharedCoverCoordinator()
+    val source = SharedCoverRegistration(
+        identity = "post", originId = "feed", entryId = "feed", isDetail = false,
+        rect = Rect(10f, 20f, 110f, 120f), painter = ColorPainter(Color.Blue),
+        animated = false, failed = false, owner = Any(),
+        visibleProvider = { true }, attachedProvider = { true },
+    )
+    coordinator.register(source)
+    assertTrue(coordinator.begin("post", "feed", "feed"))
+    assertFalse(coordinator.isHidden("post", "feed", "feed", isDetail = false))
+
+    coordinator.bindExpectedTarget("article")
+    coordinator.register(source.copy(entryId = "article", isDetail = true, owner = Any()))
+    assertTrue(coordinator.transaction?.targetReady == true)
+    assertTrue(coordinator.isHidden("post", "feed", "article", isDetail = true))
+    assertFalse(coordinator.isHidden("post", "feed", "feed", isDetail = false))
+  }
 
   @Test
   fun pendingBackCancelsBeforeTargetAndReopenStartsANewGeneration() {
