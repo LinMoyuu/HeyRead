@@ -5,7 +5,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -98,7 +97,7 @@ class SteamTranslationComponentsTest {
         }
         compose.onNodeWithText("中文公告。", substring = true).assertIsDisplayed()
         compose.onNodeWithTag("steam-translation-attribution").assertHeightIsAtLeast(48.dp)
-        compose.onNodeWithContentDescription("Google Translate").assertIsDisplayed()
+        compose.onNodeWithText("Google Translate").assertIsDisplayed()
         compose.onNodeWithTag("steam-translation-toggle").performClick()
         compose.onNodeWithText("Original announcement.").assertIsDisplayed()
         compose.onNodeWithText("查看译文").assertIsDisplayed()
