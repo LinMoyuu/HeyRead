@@ -1,6 +1,5 @@
 package cn.heyread.app.ui.components
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -30,7 +29,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import cn.heyread.app.R
 import cn.heyread.app.data.model.ReadingPreferences
@@ -129,14 +127,7 @@ internal fun SteamTranslationSection(
                       .testTag("steam-translation-attribution"),
           ) {
             Surface(color = Color.White, shape = RoundedCornerShape(4.dp)) {
-              Image(
-                  painter = painterResource(R.drawable.google_translate_attribution),
-                  contentDescription = "Google Translate",
-                  modifier =
-                      Modifier.width(132.dp)
-                          .heightIn(max = 20.dp)
-                          .padding(horizontal = 5.dp, vertical = 2.dp),
-              )
+              Text("Google Translate", color = Color.Black, modifier = Modifier.padding(horizontal = 5.dp))
             }
           }
           Text(
