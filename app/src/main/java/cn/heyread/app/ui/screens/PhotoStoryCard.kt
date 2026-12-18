@@ -20,6 +20,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.heyread.app.data.model.Story
+import cn.heyread.app.ui.components.StoryAuthorAvatar
 import cn.heyread.app.ui.motion.PressScaleColumn
 
 internal fun photoAspectRatio(width: Float, height: Float): Float =
@@ -89,6 +90,7 @@ internal fun PhotoStoryCard(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+      StoryAuthorAvatar(story, author, noImages)
       Text(author, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
         color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
       Text(story.date, Modifier.widthIn(max = 92.dp), style = MaterialTheme.typography.bodySmall,

@@ -1,8 +1,10 @@
 package cn.heyread.app.ui.components
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
@@ -26,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -35,6 +39,7 @@ import androidx.compose.ui.unit.sp
 import cn.heyread.app.data.model.ArticleLabel
 import cn.heyread.app.data.model.Source
 import cn.heyread.app.data.model.Story
+import cn.heyread.app.ui.screens.normalizedAvatarUrl
 import coil.compose.AsyncImage
 
 @Composable
@@ -45,7 +50,7 @@ fun StoryMetadataRow(
     modifier: Modifier = Modifier,
 ) {
   val author =
-      if (story.source == Source.HEYBOX) story.author.ifBlank { "作者未公开" }
+      if (story.source == Source.HEYBOX) story.authorProfile?.name.orEmpty().ifBlank { story.author }.ifBlank { "作者未公开" }
       else
           when (story.source) {
             Source.STEAM -> "Steam"
@@ -56,7 +61,7 @@ fun StoryMetadataRow(
       modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("story-metadata-${story.id}")) {
         if (maxWidth < 300.dp) {
           Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            MetadataAuthor(author)
+            MetadataAuthor(story, author, noImages)
             Text(
                 story.date,
                 Modifier.semantics { contentDescription = "时间：${story.date}" },
@@ -73,7 +78,7 @@ fun StoryMetadataRow(
               verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.spacedBy(5.dp),
           ) {
-            MetadataAuthor(author, Modifier.weight(1f))
+            MetadataAuthor(story, author, noImages, Modifier.weight(1f))
             Text(
                 story.date,
                 Modifier.widthIn(max = 66.dp).semantics { contentDescription = "时间：${story.date}" },
@@ -89,15 +94,39 @@ fun StoryMetadataRow(
 }
 
 @Composable
-private fun MetadataAuthor(author: String, modifier: Modifier = Modifier) {
-  Text(
-      author,
-      modifier.semantics { contentDescription = "作者：$author" },
-      maxLines = 1,
-      overflow = TextOverflow.Ellipsis,
-      fontSize = 12.sp,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-  )
+private fun MetadataAuthor(story: Story, author: String, noImages: Boolean, modifier: Modifier = Modifier) {
+  Row(
+      modifier,
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
+      verticalAlignment = Alignment.CenterVertically,
+  ) {
+    StoryAuthorAvatar(story, author, noImages)
+    Text(
+        author,
+        Modifier.semantics { contentDescription = "作者：$author" },
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        fontSize = 12.sp,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+  }
+}
+
+@Composable
+internal fun StoryAuthorAvatar(story: Story, author: String, noImages: Boolean) {
+  val colors = MaterialTheme.colorScheme
+  val avatar = if (noImages) null else normalizedAvatarUrl(story.authorProfile?.avatarUrl)
+  Box(
+      Modifier.size(20.dp).clip(CircleShape).background(colors.secondaryContainer)
+          .testTag("story-author-avatar-${story.id}"),
+      contentAlignment = Alignment.Center,
+  ) {
+    Text(
+        author.trim().take(1).ifBlank { "?" },
+        fontSize = 10.sp, lineHeight = 12.sp, maxLines = 1, color = colors.onSecondaryContainer,
+    )
+    if (avatar != null) AsyncImage(avatar, null, Modifier.fillMaxWidth().size(20.dp), contentScale = ContentScale.Crop)
+  }
 }
 
 @Composable

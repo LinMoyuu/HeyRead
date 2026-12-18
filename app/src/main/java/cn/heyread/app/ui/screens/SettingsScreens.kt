@@ -387,7 +387,7 @@ private fun AccountAvatar(
   }
 }
 
-private fun normalizedAvatarUrl(raw: String?): String? {
+internal fun normalizedAvatarUrl(raw: String?): String? {
   val value =
     raw?.trim()?.takeIf {
       it.isNotEmpty() &&
