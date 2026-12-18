@@ -22,6 +22,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import cn.heyread.app.HiltTestActivity
 import cn.heyread.app.data.local.LibraryStore
 import cn.heyread.app.data.local.RecordsTestRule
+import cn.heyread.app.data.model.ArticleOpenMode
 import cn.heyread.app.data.model.HomeLayout
 import cn.heyread.app.data.model.Source
 import cn.heyread.app.data.model.TabletLayout
@@ -46,6 +47,33 @@ class TabletParallelNavigationTest {
     fun clearTestViewModel() {
         compose.activityRule.scenario.onActivity { testViewModelStore?.clear() }
         testViewModelStore = null
+    }
+
+    @Test
+    fun sharedOpenModeWorksInBothTabletLayouts() {
+        val vm = prepareDemoViewModel()
+        compose.setContent { HeyReadNavigation(vm) }
+        awaitTag("heyread-rail")
+        val card = cardTag(vm, "demo-1")
+        for (mode in ArticleOpenMode.entries) {
+            vm.setArticleOpenMode(mode)
+            compose.waitUntil(10_000) { vm.state.value.articleOpenMode == mode }
+            for (layout in TabletLayout.entries) {
+                vm.setTabletLayout(layout)
+                compose.waitUntil(10_000) { vm.state.value.tabletLayout == layout }
+                compose.onNodeWithTag(card).performScrollTo().performClick()
+                awaitTag("detail-cover-demo-1")
+                if (mode == ArticleOpenMode.RIGHT) {
+                    compose.onNodeWithTag("feed-story-list").assertIsDisplayed()
+                } else {
+                    compose.onNodeWithTag("feed-story-list").assertDoesNotExist()
+                }
+                compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                awaitTag(card)
+                compose.waitForIdle()
+                compose.onNodeWithTag("detail-cover-demo-1").assertDoesNotExist()
+            }
+        }
     }
 
     @Test

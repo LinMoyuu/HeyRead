@@ -97,6 +97,7 @@ class LibraryStore internal constructor(
   private val noImages = booleanPreferencesKey("no_images")
   private val gateway = stringPreferencesKey("gateway")
   private val waterfallCardStyle = stringPreferencesKey("waterfall_card_style")
+  private val articleOpenMode = stringPreferencesKey("tablet_article_open_mode")
   private val tabletLayout = stringPreferencesKey("tablet_landscape_layout")
   private val homeLayout = stringPreferencesKey("home_layout")
   private val contentBlockingConfigKey = stringPreferencesKey("content_blocking_config")
@@ -441,6 +442,13 @@ class LibraryStore internal constructor(
 
   suspend fun setWaterfallCardStyle(value: WaterfallCardStyle) {
     preferencesStore.edit { it[waterfallCardStyle] = value.storedValue }
+  }
+
+  suspend fun getArticleOpenMode(): ArticleOpenMode? =
+    ArticleOpenMode.fromStoredValue(preferencesStore.data.first()[articleOpenMode])
+
+  suspend fun setArticleOpenMode(value: ArticleOpenMode) {
+    preferencesStore.edit { it[articleOpenMode] = value.key }
   }
 
   suspend fun getTabletLayout(): TabletLayout =

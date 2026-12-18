@@ -73,6 +73,7 @@ data class UiState(
   val scrollChromeEnabled: Boolean = true,
   val scrollChromeScope: String = DEFAULT_SCROLL_CHROME_SCOPE,
   val waterfallCardStyle: WaterfallCardStyle = WaterfallCardStyle.CLASSIC,
+  val articleOpenMode: ArticleOpenMode? = null,
   val tabletLayout: TabletLayout = TabletLayout.WATERFALL,
   val homeLayout: HomeLayout = HomeLayout.A,
   val readingPreferences: ReadingPreferences = ReadingPreferences(),
@@ -321,6 +322,7 @@ class AppViewModel @Inject constructor(
         store.removeLegacyFavorites()
         _gateway = store.getGateway()
         val storedCardStyle = store.getWaterfallCardStyle()
+        val storedOpenMode = store.getArticleOpenMode()
         val storedTabletLayout = store.getTabletLayout()
         val storedHomeLayout = store.getHomeLayout()
         store.cleanupUnreferencedReadingFonts()
@@ -328,6 +330,7 @@ class AppViewModel @Inject constructor(
         _state.update { current ->
           current.copy(
             waterfallCardStyle = storedCardStyle,
+            articleOpenMode = storedOpenMode,
             tabletLayout = storedTabletLayout,
             homeLayout =
               if (homeLayoutWriteGeneration == 0L) storedHomeLayout else current.homeLayout,
@@ -1117,6 +1120,22 @@ class AppViewModel @Inject constructor(
         throw cancelled
       } catch (_: Exception) {
         _state.update { it.copy(settingsNotice = "平板横屏布局保存失败，请重试。") }
+      }
+    }
+  }
+
+  fun setArticleOpenMode(value: ArticleOpenMode) {
+    viewModelScope.launch {
+      try {
+        homeLayoutReady.await()
+        tabletLayoutWriteMutex.withLock {
+          store.setArticleOpenMode(value)
+          _state.update { it.copy(articleOpenMode = value, settingsNotice = null) }
+        }
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        _state.update { it.copy(settingsNotice = "文章打开方式保存失败，请重试。") }
       }
     }
   }

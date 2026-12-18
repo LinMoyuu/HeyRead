@@ -76,6 +76,7 @@ import androidx.compose.ui.unit.sp
 import cn.heyread.app.data.model.ArticleBlock
 import cn.heyread.app.data.model.ContentBlockingAction
 import cn.heyread.app.data.model.TabletLayout
+import cn.heyread.app.data.model.ArticleOpenMode
 import cn.heyread.app.data.model.WaterfallCardStyle
 import cn.heyread.app.data.model.HomeLayout
 import cn.heyread.app.data.model.ReadingFont
@@ -120,6 +121,7 @@ fun MineSettingsContent(
   onHomeLayoutChange: (HomeLayout) -> Unit,
   onTabletLayoutChange: (TabletLayout) -> Unit = {},
   onWaterfallCardStyleChange: (WaterfallCardStyle) -> Unit = {},
+  onArticleOpenModeChange: (ArticleOpenMode) -> Unit = {},
   onAccentChange: (String) -> Unit,
   onMotionChange: (Boolean) -> Unit,
   onNoImagesChange: (Boolean) -> Unit,
@@ -187,6 +189,7 @@ fun MineSettingsContent(
             onHomeLayoutChange = onHomeLayoutChange,
             onTabletLayoutChange = onTabletLayoutChange,
             onWaterfallCardStyleChange = onWaterfallCardStyleChange,
+            onArticleOpenModeChange = onArticleOpenModeChange,
             onAccentChange = onAccentChange,
             onMotionChange = onMotionChange,
             onScrollChromeEnabledChange = onScrollChromeEnabledChange,
@@ -449,6 +452,7 @@ fun SettingsCategoryScreen(
   onHomeLayoutChange: (HomeLayout) -> Unit,
   onTabletLayoutChange: (TabletLayout) -> Unit = {},
   onWaterfallCardStyleChange: (WaterfallCardStyle) -> Unit = {},
+  onArticleOpenModeChange: (ArticleOpenMode) -> Unit = {},
   onAccentChange: (String) -> Unit,
   onMotionChange: (Boolean) -> Unit,
   onNoImagesChange: (Boolean) -> Unit,
@@ -507,6 +511,7 @@ fun SettingsCategoryScreen(
             onHomeLayoutChange,
             onTabletLayoutChange,
             onWaterfallCardStyleChange,
+            onArticleOpenModeChange,
             onAccentChange,
             onMotionChange,
             onScrollChromeEnabledChange,
@@ -899,6 +904,7 @@ private fun AppearanceSettings(
   onHomeLayoutChange: (HomeLayout) -> Unit,
   onTabletLayoutChange: (TabletLayout) -> Unit = {},
   onWaterfallCardStyleChange: (WaterfallCardStyle) -> Unit = {},
+  onArticleOpenModeChange: (ArticleOpenMode) -> Unit = {},
   onAccentChange: (String) -> Unit,
   onMotionChange: (Boolean) -> Unit,
   onScrollChromeEnabledChange: (Boolean) -> Unit,
@@ -964,6 +970,17 @@ private fun AppearanceSettings(
           subtitle = style.description,
         ) { onWaterfallCardStyleChange(style) }
       }
+    }
+  }
+  SettingsGroup {
+    SectionLabel("点击文章后的行为")
+    ArticleOpenMode.entries.forEach { mode ->
+      OptionRow(
+        "settings-article-open-${mode.key}",
+        mode.title,
+        ArticleOpenMode.resolve(ui.articleOpenMode, ui.tabletLayout) == mode,
+        subtitle = mode.description,
+      ) { onArticleOpenModeChange(mode) }
     }
   }
   SettingsGroup {

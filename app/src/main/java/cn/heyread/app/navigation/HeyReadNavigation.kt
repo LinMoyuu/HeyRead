@@ -98,6 +98,7 @@ import cn.heyread.app.viewmodel.SteamTranslationViewModel
 import cn.heyread.app.di.ActivityFactoryEntryPoint
 import dagger.hilt.android.EntryPointAccessors
 import kotlinx.coroutines.flow.collect
+import cn.heyread.app.data.model.ArticleOpenMode
 
 private tailrec fun Context.findActivity(): Activity =
     when (this) {
@@ -787,7 +788,8 @@ fun HeyReadNavigation(vm: AppViewModel) {
           val tablet = maxWidth > maxHeight && maxHeight >= 600.dp
           val rail = tablet && rootRoute in listOf("discover", "games", "dynamic", "mine")
           val waterfall = tablet && ui.tabletLayout == cn.heyread.app.data.model.TabletLayout.WATERFALL
-          val splitEnabled = tablet && !waterfall
+          val splitEnabled = tablet &&
+            ArticleOpenMode.resolve(ui.articleOpenMode, ui.tabletLayout) == ArticleOpenMode.RIGHT
           val splitArticle = splitEnabled && detailRouteName?.startsWith("detail/") == true
           SideEffect {
             if (currentSplit != splitArticle) {
@@ -1159,6 +1161,7 @@ fun HeyReadNavigation(vm: AppViewModel) {
                                   onHomeLayoutChange = vm::setHomeLayout,
                                   onTabletLayoutChange = vm::setTabletLayout,
                                   onWaterfallCardStyleChange = vm::setWaterfallCardStyle,
+                                  onArticleOpenModeChange = vm::setArticleOpenMode,
                                   onScrollChromeEnabledChange = vm::setScrollChromeEnabled,
                                   onScrollChromeScopeChange = vm::setScrollChromeScope,
                                   showTopBar = category == SettingsCategory.LocalHistory,

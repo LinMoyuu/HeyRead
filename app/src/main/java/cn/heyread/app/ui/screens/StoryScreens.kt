@@ -3241,6 +3241,7 @@ fun MineScreen(
       onHomeLayoutChange = vm::setHomeLayout,
       onTabletLayoutChange = vm::setTabletLayout,
       onWaterfallCardStyleChange = vm::setWaterfallCardStyle,
+      onArticleOpenModeChange = vm::setArticleOpenMode,
       onReadingPreferencesChange = vm::setReadingPreferences,
       onAccentChange = vm::setAccent,
       onMotionChange = vm::setMotionEnabled,
