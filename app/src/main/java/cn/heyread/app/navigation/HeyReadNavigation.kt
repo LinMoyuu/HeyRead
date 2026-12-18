@@ -787,12 +787,14 @@ fun HeyReadNavigation(vm: AppViewModel) {
             onAction = vm::onContentBlockingAction,
           ),
       ) {
-        Box(Modifier.fillMaxSize()) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+          val tablet = maxWidth > maxHeight && maxHeight >= 600.dp
+          val rail = tablet && rootRoute in listOf("discover", "games", "dynamic", "mine")
           AdaptiveSplitPane(
-            modifier = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding),
+            modifier = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).padding(start = if (rail) 80.dp else 0.dp),
             savedLeftFraction = leftPaneFraction,
             paneOpen = detailPaneOpen,
-            bottomBarVisible = rootRoute in listOf("discover", "games", "dynamic", "mine"),
+            bottomBarVisible = !rail && rootRoute in listOf("discover", "games", "dynamic", "mine"),
             scrollChrome = scrollChrome,
             motionEnabled = motionEnabled,
             onFractionChanged = { leftPaneFraction = it },
@@ -1191,13 +1193,27 @@ fun HeyReadNavigation(vm: AppViewModel) {
             },
             bottomBar = { _ ->
               val route = nav.currentBackStackEntryAsState().value?.destination?.route
-              if (route in listOf("discover", "games", "dynamic", "mine")) {
+              if (!rail && route in listOf("discover", "games", "dynamic", "mine")) {
                 HeyReadBottomBar(route.orEmpty(), motionEnabled) { target ->
                   if (target != route) navigateRootTab(target)
                 }
               }
             },
           )
+          if (rail) {
+            androidx.compose.material3.NavigationRail(modifier = Modifier.padding(padding).width(80.dp).testTag("heyread-rail"), containerColor = androidx.compose.ui.graphics.Color.Transparent, windowInsets = WindowInsets(0, 0, 0, 0)) {
+              Spacer(Modifier.weight(1f))
+              rootTabs.forEach { (target, label, icon) ->
+                androidx.compose.material3.NavigationRailItem(
+                  selected = rootRoute == target,
+                  onClick = { if (target != rootRoute) navigateRootTab(target) },
+                  icon = { Icon(icon, null) }, label = { Text(label) },
+                  modifier = Modifier.testTag("root-tab-$target"),
+                )
+              }
+              Spacer(Modifier.weight(1f))
+            }
+          }
           sharedCoverCoordinator?.let { SharedCoverOverlayHost(it) }
         }
       }
@@ -1205,15 +1221,17 @@ fun HeyReadNavigation(vm: AppViewModel) {
   }
 }
 
-@Composable
-internal fun HeyReadBottomBar(route: String, motionEnabled: Boolean, onNavigate: (String) -> Unit) {
-  val tabs =
+private val rootTabs =
     listOf(
       Triple("discover", "发现", Icons.Filled.Home),
       Triple("games", "游戏", Icons.Filled.Star),
       Triple("dynamic", "动态", Icons.AutoMirrored.Filled.List),
       Triple("mine", "我的", Icons.Filled.Person),
     )
+
+@Composable
+internal fun HeyReadBottomBar(route: String, motionEnabled: Boolean, onNavigate: (String) -> Unit) {
+  val tabs = rootTabs
   Surface(
     modifier = Modifier.fillMaxWidth().testTag("heyread-bottom-tabs"),
     color = MaterialTheme.colorScheme.surface,
