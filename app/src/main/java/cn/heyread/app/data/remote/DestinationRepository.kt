@@ -1,5 +1,6 @@
 package cn.heyread.app.data.remote
 
+import cn.heyread.app.data.media.normalizedAvatarUrl
 import cn.heyread.app.data.model.ArticleLabel
 import cn.heyread.app.data.model.AuthorProfile
 import cn.heyread.app.data.model.Source
@@ -185,19 +186,9 @@ class DestinationRepository(
             val profile =
                 if (target.type == DestinationType.USER && reloadHeader) {
                     try {
-                        val profileResult =
-                            request(
-                                    "/bbs/app/profile/user/profile",
-                                    mapOf("userid" to target.id),
-                                    captchaChallenge,
-                                    captchaProof,
-                                )
-                                .optJSONObject("result") ?: error("用户资料响应缺少 result")
-                        val accountDetail =
-                            profileResult.optJSONObject("account_detail")
-                                ?: error("用户资料响应缺少 account_detail")
+                        val accountDetail = requestUserAccount(target.id, captchaChallenge, captchaProof)
                         profileStats =
-                            parseProfileStats(accountDetail?.optJSONObject("bbs_info"))
+                            parseProfileStats(accountDetail.optJSONObject("bbs_info"))
                                 ?: UserProfileStats(null, null, null)
                         parseProfile(accountDetail)
                     } catch (failure: Exception) {
@@ -542,6 +533,7 @@ class DestinationRepository(
                 firstScalar(value, "create_str")
                     ?: value.optLong("create_at").takeIf { it > 0 }?.let(::formatDate).orEmpty(),
             image = cover,
+            coverSize = parseFeedCover(value)?.takeIf { https(it.url) == cover }?.size,
             url =
                 https(firstScalar(value, "share_url"))
                     ?: "https://www.xiaoheihe.cn/app/bbs/link/$id",
@@ -556,6 +548,31 @@ class DestinationRepository(
     private fun cleanSearchMarkup(value: String): String =
         org.jsoup.Jsoup.parseBodyFragment(value).text().trim()
 
+    internal suspend fun loadUserAvatar(userId: String): String? =
+        withContext(Dispatchers.IO) {
+            val account = requestUserAccount(userId)
+            val returnedId = firstScalar(account, "userid", "user_id", "heybox_id", "heyboxid")
+            avatarUrl(account).takeIf { returnedId == null || returnedId == userId }
+        }
+
+    private suspend fun requestUserAccount(
+        userId: String,
+        captchaChallenge: CaptchaChallenge? = null,
+        captchaProof: CaptchaProof? = null,
+    ): JSONObject {
+        val result = request(
+            "/bbs/app/profile/user/profile",
+            mapOf("userid" to userId),
+            captchaChallenge,
+            captchaProof,
+        ).optJSONObject("result") ?: error("用户资料响应缺少 result")
+        return result.optJSONObject("account_detail") ?: error("用户资料响应缺少 account_detail")
+    }
+
+    private fun avatarUrl(value: JSONObject): String? =
+        sequenceOf("avatar", "avatar_url", "avartar", "head_img")
+            .firstNotNullOfOrNull { normalizedAvatarUrl(firstScalar(value, it)) }
+
     private fun parseProfile(value: JSONObject?): AuthorProfile? {
         if (value == null) return null
         val userId = firstScalar(value, "userid", "user_id", "heybox_id")
@@ -566,7 +583,7 @@ class DestinationRepository(
             firstScalar(levelInfo, "level")?.let { if (it.startsWith("Lv", true)) it else "Lv.$it" }
         return AuthorProfile(
             name = name,
-            avatarUrl = https(firstScalar(value, "avatar", "avatar_url", "avartar")),
+            avatarUrl = avatarUrl(value),
             level = level,
             location = firstScalar(value, "ip_location"),
             userId = userId,

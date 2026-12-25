@@ -1,5 +1,7 @@
 package cn.heyread.app.data.local
 
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import cn.heyread.app.data.model.ArticleOpenMode
@@ -7,6 +9,7 @@ import cn.heyread.app.data.model.HomeLayout
 import cn.heyread.app.data.model.TabletLayout
 import cn.heyread.app.data.model.WaterfallCardStyle
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -15,6 +18,30 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class HomeLayoutPersistenceTest {
     @get:Rule val recordsRule = RecordsTestRule()
+    @Test
+    fun resetRestoresDefaultsAndKeepsUnrelatedData() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val store = LibraryStore(context, recordsRule.preferences, recordsRule.records)
+        val unrelated = stringPreferencesKey("unrelated_data")
+        recordsRule.preferences.edit { it[unrelated] = "preserve" }
+        store.saveSettings("dark", true, "https://example.test")
+        store.setHomeLayout(HomeLayout.C)
+        store.setTabletLayout(TabletLayout.STRETCH)
+        store.setArticleOpenMode(ArticleOpenMode.PAGE)
+        store.setWaterfallCardStyle(WaterfallCardStyle.PHOTO)
+
+        store.resetSettings()
+
+        assertEquals("system", store.getTheme())
+        assertEquals("", store.getGateway())
+        assertEquals(false, store.getNoImages())
+        assertEquals(HomeLayout.A, store.getHomeLayout())
+        assertEquals(TabletLayout.WATERFALL, store.getTabletLayout())
+        assertEquals(WaterfallCardStyle.CLASSIC, store.getWaterfallCardStyle())
+        assertEquals(null, store.getArticleOpenMode())
+        assertEquals("preserve", recordsRule.preferences.data.first()[unrelated])
+    }
+
     @Test
     fun tabletLayoutDefaultsToWaterfallAndReopensIndependently() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext

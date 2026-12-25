@@ -19,6 +19,18 @@ class DestinationRouteTest {
     }
 
     @Test
+    fun onlyUserProfilesOpenedFromAnArticleCarryItsPanePreference() {
+        val profile = DestinationTarget(DestinationType.USER, "user/42", "Reader")
+        assertEquals("destination/USER/user%2F42/Reader/-", destinationRoute(profile))
+        assertEquals(
+            "destination/USER/user%2F42/Reader/-?fromArticle=true",
+            destinationRoute(profile, fromArticle = true),
+        )
+        val topic = DestinationTarget(DestinationType.SECTION, "topic", "Topic")
+        assertEquals(destinationRoute(topic), destinationRoute(topic, fromArticle = true))
+    }
+
+    @Test
     fun encodesIdsAndUsesNonEmptyTitleSegments() {
         assertEquals(
             "destination/USER/user%2F42/%E7%94%A8%E6%88%B7%E4%B8%BB%E9%A1%B5/-",

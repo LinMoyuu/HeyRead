@@ -8,6 +8,15 @@ import org.junit.Test
 
 class HomeLayoutPaginationGateTest {
     @Test
+    fun prefetchesAboutAViewportBeforeTheEnd() {
+        assertFalse(shouldPrefetchHomePage(50, -1, 0))
+        assertFalse(shouldPrefetchHomePage(50, 39, 8))
+        assertTrue(shouldPrefetchHomePage(50, 41, 8))
+        assertTrue(shouldPrefetchHomePage(50, 45, 2))
+        assertFalse(shouldPrefetchHomePage(50, 32, 18))
+    }
+
+    @Test
     fun layoutReflowSuppressesAutoloadUntilExplicitScrollOrLoad() {
         val initial = HomeLayoutPaginationGate(HomeLayout.A)
         assertFalse(initial.observeLayout(HomeLayout.A).suppressAutoPagination)

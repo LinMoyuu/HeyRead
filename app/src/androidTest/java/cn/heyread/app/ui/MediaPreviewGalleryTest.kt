@@ -9,7 +9,9 @@ import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
 import android.os.Build
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
@@ -22,6 +24,8 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -38,7 +42,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import cn.heyread.app.data.media.MediaImage
 import cn.heyread.app.data.model.ArticleBlock
 import cn.heyread.app.data.model.articleImageOffsets
-import cn.heyread.app.ui.components.MediaPreviewDialog
+import cn.heyread.app.ui.components.MediaPreviewOverlay
 import cn.heyread.app.ui.components.MediaScaleSemanticsKey
 import cn.heyread.app.ui.screens.ArticleBlockContent
 import cn.heyread.app.ui.theme.HeyReadTheme
@@ -55,6 +59,7 @@ import coil.request.Options
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -133,7 +138,7 @@ class MediaPreviewGalleryTest {
     compose.setContent {
       CompositionLocalProvider(LocalImageLoader provides loader) {
         HeyReadTheme("light") {
-          MediaPreviewDialog(image = pages[1], onDismiss = {}, gallery = pages, initialIndex = 1)
+          MediaPreviewOverlay(image = pages[1], onDismiss = {}, gallery = pages, initialIndex = 1)
         }
       }
     }
@@ -163,7 +168,7 @@ class MediaPreviewGalleryTest {
     compose.setContent {
       CompositionLocalProvider(LocalImageLoader provides loader) {
         HeyReadTheme("light") {
-          MediaPreviewDialog(image = pages[1], onDismiss = {}, gallery = pages, initialIndex = 1)
+          MediaPreviewOverlay(image = pages[1], onDismiss = {}, gallery = pages, initialIndex = 1)
         }
       }
     }
@@ -203,6 +208,83 @@ class MediaPreviewGalleryTest {
   }
 
   @Test
+  fun previewsInPlaceWithCenteredActionsAndSingleTapDismissal() {
+    val context = InstrumentationRegistry.getInstrumentation().targetContext
+    val loader = syntheticLoader(context, requestedUrls)
+    imageLoader = loader
+    val url = "https://images.invalid/preview-layer.png"
+    val previewOpen = mutableStateOf(true)
+    compose.setContent {
+      CompositionLocalProvider(LocalImageLoader provides loader) {
+        Box(Modifier.size(width = 240.dp, height = 400.dp)) {
+          HeyReadTheme("light") {
+            androidx.compose.material3.Text("Underlying page")
+            if (previewOpen.value) {
+              MediaPreviewOverlay(MediaImage(url), onDismiss = { previewOpen.value = false })
+            }
+          }
+        }
+      }
+    }
+    awaitImageLoaded(url, requestedUrls)
+    compose.onNodeWithText("图片预览").assertDoesNotExist()
+    compose.onNodeWithText("双指缩放", substring = true).assertDoesNotExist()
+    compose.onNodeWithTag("media-save-button").assertIsDisplayed()
+    compose.onNodeWithTag("media-save").assertDoesNotExist()
+    compose.onNodeWithTag("media-share").assertDoesNotExist()
+    val image = compose.onNodeWithTag("media-image")
+    image.performTouchInput { longClick(center) }
+    val menu = compose.onNodeWithTag("media-actions-menu").getBoundsInRoot()
+    val overlay = compose.onNodeWithTag("media-preview").getBoundsInRoot()
+    assertEquals((overlay.left.value + overlay.right.value) / 2f, (menu.left.value + menu.right.value) / 2f, 1f)
+    assertEquals((overlay.top.value + overlay.bottom.value) / 2f, (menu.top.value + menu.bottom.value) / 2f, 1f)
+    compose.onNodeWithTag("media-save").assertIsDisplayed()
+    compose.onNodeWithTag("media-share").assertIsDisplayed()
+    compose.onNodeWithTag("media-image").performTouchInput { click(Offset(4f, 4f)) }
+    compose.onNodeWithTag("media-save").assertDoesNotExist()
+    compose.onNodeWithTag("media-preview").assertIsDisplayed()
+
+    image.performTouchInput { click(center) }
+    compose.waitUntil(5_000) {
+      runCatching { compose.onNodeWithTag("media-preview").fetchSemanticsNode() }.isFailure
+    }
+    compose.onNodeWithTag("media-preview").assertDoesNotExist()
+    compose.onNodeWithText("Underlying page").assertIsDisplayed()
+  }
+
+  @Test
+  fun doubleTapAnimatesBothZoomDirections() {
+    val context = InstrumentationRegistry.getInstrumentation().targetContext
+    val loader = syntheticLoader(context, requestedUrls)
+    imageLoader = loader
+    val url = "https://images.invalid/zoom-animation.png"
+    compose.setContent {
+      CompositionLocalProvider(LocalImageLoader provides loader) {
+        HeyReadTheme("light") {
+          MediaPreviewOverlay(MediaImage(url), onDismiss = {})
+        }
+      }
+    }
+    awaitImageLoaded(url, requestedUrls)
+    val image = compose.onNodeWithTag("media-image")
+    compose.mainClock.autoAdvance = false
+    try {
+      image.performTouchInput { doubleClick(center) }
+      compose.mainClock.advanceTimeBy(96)
+      assertTrue("Zoom in should render an intermediate scale", imageScale() in 1.01f..2.49f)
+      compose.mainClock.advanceTimeBy(300)
+      assertEquals(2.5f, imageScale(), 0.01f)
+      image.performTouchInput { doubleClick(center) }
+      compose.mainClock.advanceTimeBy(96)
+      assertTrue("Zoom out should render an intermediate scale", imageScale() in 1.01f..2.49f)
+      compose.mainClock.advanceTimeBy(300)
+      assertEquals(1f, imageScale(), 0.01f)
+    } finally {
+      compose.mainClock.autoAdvance = true
+    }
+  }
+
+  @Test
   fun originalFailureAndReturnStayBoundToCurrentPage() {
     val context = InstrumentationRegistry.getInstrumentation().targetContext
     val loader = syntheticLoader(context, requestedUrls, failOriginal = true)
@@ -217,7 +299,7 @@ class MediaPreviewGalleryTest {
     compose.setContent {
       CompositionLocalProvider(LocalImageLoader provides loader) {
         HeyReadTheme("light") {
-          MediaPreviewDialog(
+          MediaPreviewOverlay(
             image = first,
             onDismiss = {},
             gallery = listOf(first, second),
@@ -228,18 +310,55 @@ class MediaPreviewGalleryTest {
     }
     awaitImageLoaded(second.previewUrl, requestedUrls)
     pageIndicator().assertTextEquals("2/2")
-    listOf("media-close", "media-original-toggle", "media-save", "media-share").forEach {
-      assertToolbarTargetWithinPreview(it)
-    }
+    assertTargetWithinPreview("media-original-toggle")
+    val original = compose.onNodeWithTag("media-original-toggle").getBoundsInRoot()
+    val progress = pageIndicator().getBoundsInRoot()
+    val save = compose.onNodeWithTag("media-save-button").getBoundsInRoot()
+    val height = progress.bottom - progress.top
+    assertEquals(progress.top.value, original.top.value, 1f)
+    assertEquals(progress.bottom.value, original.bottom.value, 1f)
+    assertEquals(progress.bottom.value, save.bottom.value, 1f)
+    assertTrue(original.right - original.left > height)
+    val viewport = compose.onNodeWithTag("media-image").getBoundsInRoot()
+    assertTrue("Controls should float inside the image viewport", viewport.bottom > progress.bottom)
+
+    val background = compose.onNodeWithTag("media-preview").captureToImage().asAndroidBitmap()
+    assertEquals(android.graphics.Color.BLACK, background.getPixel(1, background.height - 2))
 
     compose.onNodeWithText("查看原图").performClick()
     val originalUrl = requireNotNull(second.originalUrl)
-    compose.waitUntil(5_000) { requestedUrls.contains(originalUrl) }
-    compose.onNodeWithText("图片加载失败").assertExists()
+    compose.waitUntil(5_000) {
+      requestedUrls.contains(originalUrl) &&
+        runCatching { compose.onNodeWithText("原图加载失败").fetchSemanticsNode() }.isSuccess
+    }
+    awaitImageLoaded(second.previewUrl, requestedUrls)
     compose.onNodeWithText("返回预览").performClick()
     awaitImageLoaded(second.previewUrl, requestedUrls)
     pageIndicator().assertTextEquals("2/2")
     assertTrue(requestedUrls.contains(second.previewUrl))
+  }
+
+  @Test
+  fun keepsPreviewPixelsWhileOriginalIsLoading() {
+    val context = InstrumentationRegistry.getInstrumentation().targetContext
+    val gate = CompletableDeferred<Unit>()
+    val loader = syntheticLoader(context, requestedUrls, originalGate = gate)
+    imageLoader = loader
+    val image = MediaImage("https://images.invalid/preview.png", "https://images.invalid/gated-original.png")
+    compose.setContent {
+      CompositionLocalProvider(LocalImageLoader provides loader) {
+        HeyReadTheme("light") { MediaPreviewOverlay(image, onDismiss = {}) }
+      }
+    }
+    try {
+      awaitImageLoaded(image.previewUrl, requestedUrls)
+      compose.onNodeWithTag("media-original-toggle").performClick()
+      compose.waitUntil(5_000) { requestedUrls.contains(image.originalUrl) }
+      compose.onNodeWithTag("media-original-toggle").assertDoesNotExist()
+      awaitImageLoaded(image.previewUrl, requestedUrls)
+    } finally {
+      gate.complete(Unit)
+    }
   }
 
   @Test
@@ -277,7 +396,7 @@ class MediaPreviewGalleryTest {
     compose.setContent {
       CompositionLocalProvider(LocalImageLoader provides loader) {
         HeyReadTheme("light") {
-          MediaPreviewDialog(image = pages[0], onDismiss = {}, gallery = pages, initialIndex = 0)
+          MediaPreviewOverlay(image = pages[0], onDismiss = {}, gallery = pages, initialIndex = 0)
         }
       }
     }
@@ -309,7 +428,7 @@ class MediaPreviewGalleryTest {
 
   private fun pageIndicator() = compose.onNodeWithTag("media-page-indicator")
 
-  private fun assertToolbarTargetWithinPreview(tag: String) {
+  private fun assertTargetWithinPreview(tag: String) {
     val previewBounds = compose.onNodeWithTag("media-preview").getBoundsInRoot()
     val target = compose.onNodeWithTag(tag)
     target.assertIsDisplayed().assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
@@ -364,6 +483,7 @@ class MediaPreviewGalleryTest {
     context: Context,
     requestedUrls: MutableList<String> = CopyOnWriteArrayList(),
     failOriginal: Boolean = false,
+    originalGate: CompletableDeferred<Unit>? = null,
   ): ImageLoader =
     ImageLoader.Builder(context)
       .components {
@@ -375,6 +495,7 @@ class MediaPreviewGalleryTest {
                 override suspend fun fetch(): FetchResult {
                   val url = data.toString()
                   requestedUrls.add(url)
+                  if (url.contains("gated-original")) originalGate?.await()
                   if (failOriginal && url.contains("fail-original"))
                     error("Synthetic original image failure")
                   return DrawableResult(

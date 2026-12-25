@@ -166,15 +166,7 @@ class StoryRepository @AssistedInject constructor(
     val body =
       obj.optString("description").ifBlank { obj.optString("content", obj.optString("text")) }
     val title = obj.optString("title").ifBlank { body.take(50) }
-    val image =
-      obj
-        .optString("cover")
-        .ifBlank {
-          obj.optJSONArray("imgs")?.optJSONObject(0)?.optString("url")
-            ?: obj.optJSONArray("imgs")?.optString(0)
-            ?: ""
-        }
-        .ifBlank { null }
+    val cover = parseFeedCover(obj)
     if (id.isBlank() || title.isBlank()) return null
     val metadata = parseFeedMetadata(obj)
     val share =
@@ -188,7 +180,7 @@ class StoryRepository @AssistedInject constructor(
       body,
       parseFeedAuthor(obj),
       parseFeedDate(obj),
-      image,
+      cover?.url,
       share,
       publishedAt = obj.optLong("create_at").takeIf { it > 0 },
       channel = if (obj.optInt("use_concept_type", 0) == 0) Channel.NEWS else Channel.COMMUNITY,
@@ -197,6 +189,7 @@ class StoryRepository @AssistedInject constructor(
       sections = metadata.sections,
       hashtags = metadata.hashtags,
       feedVideo = SharedArticleContentParser.publicVideo(obj),
+      coverSize = cover?.size,
     )
   }
 

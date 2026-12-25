@@ -83,6 +83,9 @@ data class UiState(
   val fontNotice: String? = null,
   val themeNotice: String? = null,
   val settingsNotice: String? = null,
+  val settingsResetting: Boolean = false,
+  val settingsResetMessage: String? = null,
+  val settingsResetFailed: Boolean = false,
   val noImages: Boolean = false,
   val gateway: String = "",
   val contentBlocking: ContentBlockingConfig = ContentBlockingConfig(),
@@ -138,6 +141,7 @@ class AppViewModel @Inject constructor(
   private var persistedReadingPreferences = ReadingPreferences()
   private val readingPreferencesWriteMutex = Mutex()
   private val scrollChromeWriteMutex = Mutex()
+  private val appearanceWriteMutex = Mutex()
   private var fontImportJob: Job? = null
   private var fontImportJobGeneration = 0L
   @Volatile private var fontImportCommitting = false
@@ -460,6 +464,7 @@ class AppViewModel @Inject constructor(
   fun retryHistory() = observeLocalHistory()
 
   fun onContentBlockingAction(action: ContentBlockingAction) {
+    if (_state.value.settingsResetting) return
     if (_state.value.contentBlockingBusy) return
     if (action is ContentBlockingAction.UndoAddedRules) {
       val currentUndo = _state.value.contentBlockingUndo
@@ -673,11 +678,83 @@ class AppViewModel @Inject constructor(
       }
   }
 
+  fun resetSettings() {
+    if (_state.value.settingsResetting || fontImportJob?.isActive == true) return
+    _state.update { it.copy(settingsResetting = true, settingsResetMessage = null) }
+    viewModelScope.launch {
+      try {
+        state.first { it.startupAppearanceReady }
+        homeLayoutReady.await()
+        readingPreferencesReady.await()
+        contentBlockingReady.await()
+        homeLayoutWriteJob?.join()
+        appearanceWriteMutex.withLock {
+          tabletLayoutWriteMutex.withLock {
+            scrollChromeWriteMutex.withLock {
+              readingPreferencesWriteMutex.withLock {
+                contentBlockingMutex.withLock { store.resetSettings() }
+              }
+            }
+          }
+        }
+        fontSelectionGeneration++
+        fontLoadJob?.cancel()
+        val defaults = UiState()
+        persistedHomeLayout = defaults.homeLayout
+        persistedReadingPreferences = defaults.readingPreferences
+        val gatewayChanged = _gateway != defaults.gateway
+        _gateway = defaults.gateway
+        _state.update {
+          it.copy(
+            theme = defaults.theme,
+            accent = defaults.accent,
+            motionEnabled = defaults.motionEnabled,
+            scrollChromeEnabled = defaults.scrollChromeEnabled,
+            scrollChromeScope = defaults.scrollChromeScope,
+            noImages = defaults.noImages,
+            gateway = defaults.gateway,
+            tabletLayout = defaults.tabletLayout,
+            waterfallCardStyle = defaults.waterfallCardStyle,
+            articleOpenMode = defaults.articleOpenMode,
+            homeLayout = defaults.homeLayout,
+            readingPreferences = defaults.readingPreferences,
+            customFontTypeface = null,
+            fontBusy = false,
+            fontNotice = null,
+            themeNotice = null,
+            settingsNotice = null,
+            contentBlocking = defaults.contentBlocking,
+            contentBlockingLoading = false,
+            contentBlockingLoaded = true,
+            contentBlockingError = null,
+            contentBlockingMessage = null,
+            contentBlockingUndo = emptyList(),
+            settingsResetMessage = "已恢复默认设置，登录状态保留。",
+            settingsResetFailed = false,
+          )
+        }
+        if (gatewayChanged) {
+          feeds.refresh(FeedTab.DISCOVER)
+          if (_state.value.gamesFeed.hasRequested) feeds.refresh(FeedTab.GAMES)
+        }
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        _state.update {
+          it.copy(settingsResetMessage = "无法重置设置，请重试。", settingsResetFailed = true)
+        }
+      } finally {
+        _state.update { it.copy(settingsResetting = false) }
+      }
+    }
+  }
+
   fun settings(
     theme: String = _state.value.theme,
     noImages: Boolean = _state.value.noImages,
     gateway: String = _state.value.gateway,
   ) {
+    if (_state.value.settingsResetting) return
     if (
       gateway.isNotBlank() &&
         (!gateway.startsWith("https://", true) ||
@@ -691,16 +768,17 @@ class AppViewModel @Inject constructor(
     if (noImages != _state.value.noImages) noImagesWriteGeneration++
     _state.value =
       _state.value.copy(theme = theme, noImages = noImages, gateway = gateway, error = null)
-    viewModelScope.launch { store.saveSettings(theme, noImages, gateway) }
+    viewModelScope.launch { appearanceWriteMutex.withLock { store.saveSettings(theme, noImages, gateway) } }
   }
 
   fun setAccent(value: String) {
+    if (_state.value.settingsResetting) return
     if (value !in setOf("classic", "blue", "green", "purple", "wallpaper")) return
     val generation = ++accentWriteGeneration
     _state.value = _state.value.copy(accent = value, settingsNotice = null)
     viewModelScope.launch {
       try {
-        store.setThemeAccent(value)
+        appearanceWriteMutex.withLock { store.setThemeAccent(value) }
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (_: Exception) {
@@ -715,11 +793,12 @@ class AppViewModel @Inject constructor(
   }
 
   fun setMotionEnabled(value: Boolean) {
+    if (_state.value.settingsResetting) return
     val generation = ++motionWriteGeneration
     _state.value = _state.value.copy(motionEnabled = value, settingsNotice = null)
     viewModelScope.launch {
       try {
-        store.setMotionEnabled(value)
+        appearanceWriteMutex.withLock { store.setMotionEnabled(value) }
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (_: Exception) {
@@ -730,6 +809,7 @@ class AppViewModel @Inject constructor(
   }
 
   fun setScrollChromeEnabled(value: Boolean) {
+    if (_state.value.settingsResetting) return
     saveScrollChromeSetting(
       persist = { store.setScrollChromeEnabled(value) },
       update = { it.copy(scrollChromeEnabled = value, settingsNotice = null) },
@@ -737,6 +817,7 @@ class AppViewModel @Inject constructor(
   }
 
   fun setScrollChromeScope(value: String) {
+    if (_state.value.settingsResetting) return
     if (value !in SCROLL_CHROME_SCOPES) return
     saveScrollChromeSetting(
       persist = { store.setScrollChromeScope(value) },
@@ -764,6 +845,7 @@ class AppViewModel @Inject constructor(
   }
 
   fun setReadingPreferences(value: ReadingPreferences) {
+    if (_state.value.settingsResetting) return
     val normalized = value.normalized()
     if (
       normalized.font == ReadingFont.CUSTOM &&
@@ -840,6 +922,7 @@ class AppViewModel @Inject constructor(
   }
 
   fun importReadingFont(uri: Uri) {
+    if (_state.value.settingsResetting) return
     if (fontImportJob?.isActive == true) return
     val importGeneration = ++fontImportGeneration
     fontImportJobGeneration = importGeneration
@@ -954,6 +1037,7 @@ class AppViewModel @Inject constructor(
   }
 
   fun removeReadingFont(id: String) {
+    if (_state.value.settingsResetting) return
     if (fontImportJob?.isActive == true) return
     _state.update { it.copy(fontBusy = true, fontNotice = null) }
     viewModelScope.launch {
@@ -1109,6 +1193,7 @@ class AppViewModel @Inject constructor(
     }
 
   fun setTabletLayout(value: TabletLayout) {
+    if (_state.value.settingsResetting) return
     viewModelScope.launch {
       try {
         homeLayoutReady.await()
@@ -1125,6 +1210,7 @@ class AppViewModel @Inject constructor(
   }
 
   fun setArticleOpenMode(value: ArticleOpenMode) {
+    if (_state.value.settingsResetting) return
     viewModelScope.launch {
       try {
         homeLayoutReady.await()
@@ -1141,6 +1227,7 @@ class AppViewModel @Inject constructor(
   }
 
   fun setWaterfallCardStyle(value: WaterfallCardStyle) {
+    if (_state.value.settingsResetting) return
     viewModelScope.launch {
       try {
         homeLayoutReady.await()
@@ -1157,6 +1244,7 @@ class AppViewModel @Inject constructor(
   }
 
   fun setHomeLayout(value: HomeLayout) {
+    if (_state.value.settingsResetting) return
     if (
       homeLayoutReady.isCompleted &&
         _state.value.homeLayout == value &&

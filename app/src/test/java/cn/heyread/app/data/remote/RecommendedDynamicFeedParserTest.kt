@@ -46,6 +46,22 @@ class RecommendedDynamicFeedParserTest {
   }
 
   @Test
+  fun passesOnlyDimensionsThatBelongToTheDisplayedFeedCover() {
+    val page = repository.parseRecommendedDynamicFeedResponse(
+      """{"status":"ok","result":{"links":[
+        {"id":"portrait","title":"portrait","imgs":[{"url":"https://img.example/a.jpg","width":720,"height":960}]},
+        {"id":"different","title":"different","cover":"https://img.example/b.jpg","imgs":[{"url":"https://img.example/a.jpg","width":720,"height":960}]},
+        {"id":"matching","title":"matching","cover":"https://img.example/c.jpg","imgs":[{"url":"https://img.example/c.jpg","w":1200,"h":800}]},
+        {"id":"object","title":"object","cover":{"url":"https://img.example/d.jpg","width":400,"height":300}},
+        {"id":"invalid","title":"invalid","cover":"https://img.example/e.jpg","cover_width":0,"cover_height":640}
+      ]}}"""
+    )
+    assertEquals(listOf("a", "b", "c", "d", "e").map { "https://img.example/$it.jpg" }, page.items.map { it.image })
+    assertEquals(listOf(720 to 960, null, 1200 to 800, 400 to 300, null),
+      page.items.map { story -> story.coverSize?.let { it.width to it.height } })
+  }
+
+  @Test
   fun rejectsUnknownResponseAndDoesNotTurnMalformedLinksIntoEmptySuccess() {
     val statusError =
       runCatching {

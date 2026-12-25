@@ -58,7 +58,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import cn.heyread.app.data.media.MediaImage
+import cn.heyread.app.data.media.normalizedAvatarUrl
 import cn.heyread.app.data.model.ArticleLabel
+import cn.heyread.app.data.model.AuthorProfile
 import cn.heyread.app.data.model.ContentBlockKind
 import cn.heyread.app.data.model.ContentBlockTarget
 import cn.heyread.app.data.model.ContentBlockingAction
@@ -72,6 +75,7 @@ import cn.heyread.app.ui.components.ContentBlockingNotice
 import cn.heyread.app.ui.components.ContentBlockingQuickAdd
 import cn.heyread.app.ui.components.LocalContentBlockingContext
 import cn.heyread.app.ui.components.LocalPaneResizeEpoch
+import cn.heyread.app.ui.components.MediaPreviewOverlay
 import cn.heyread.app.ui.components.PageTopBar
 import cn.heyread.app.ui.components.ProfileRow
 import cn.heyread.app.ui.components.SectionLabels
@@ -100,6 +104,8 @@ fun DestinationScreen(
   onContentBlockingAction: (ContentBlockingAction) -> Unit = {},
   isCurrentPage: Boolean = true,
   selectedStoryIdentity: String? = null,
+  inputEnabled: Boolean = isCurrentPage,
+  animateFeedEntrance: Boolean = true,
 ) {
   val state by viewModel.state.collectAsStateWithLifecycle()
   val canonicalRouteId = runCatching { canonicalContentBlockTargetId(target.id) }.getOrNull()
@@ -133,6 +139,7 @@ fun DestinationScreen(
   val context = LocalContext.current
   val officialPageError = remember(target.type, target.id) { mutableStateOf<String?>(null) }
   val motion = LocalMotionEnabled.current
+  val feedMotion = motion && animateFeedEntrance
   val contentBlockingSessionKey = LocalContentBlockingContext.current.sessionKey
   LaunchedEffect(target) { viewModel.show(target) }
   val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
@@ -157,7 +164,7 @@ fun DestinationScreen(
     chrome = chrome,
     modifier = Modifier.fillMaxSize()
       .background(MaterialTheme.colorScheme.background)
-      .pageInputGate(isCurrentPage),
+      .pageInputGate(inputEnabled),
     topBar = {
       PageTopBar(
         state.data?.title ?: target.name.ifBlank { destinationTitle(target.type) },
@@ -246,7 +253,7 @@ fun DestinationScreen(
         }
         val storyKeys =
           remember(blocking.items) { blocking.items.map { "${it.source}:${it.id}" }.toSet() }
-        val firstBatch = rememberFirstVisibleBatch(listIdentity, listState, storyKeys, motion)
+        val firstBatch = rememberFirstVisibleBatch(listIdentity, listState, storyKeys, feedMotion)
         val animatedKeys =
           androidx.compose.runtime.saveable.rememberSaveable(
             listIdentity,
@@ -333,7 +340,7 @@ fun DestinationScreen(
             }
           }
           if (target.type == DestinationType.USER) {
-            item { DestinationUserHeader(state.data, target, ui.noImages) }
+            item { DestinationUserHeader(state.data, target, ui.noImages, isCurrentPage) }
           } else if (target.type == DestinationType.SECTION) {
             item {
               SectionLabels(
@@ -494,7 +501,7 @@ fun DestinationScreen(
           itemsIndexed(blocking.items, key = { _, story -> "${story.source}:${story.id}" }) {
             index,
             story ->
-            StaggeredCard("${story.source}:${story.id}", firstBatch, animatedKeys, motion) {
+            StaggeredCard("${story.source}:${story.id}", firstBatch, animatedKeys, feedMotion) {
               Column {
                 StoryRow(
                   story,
@@ -545,7 +552,7 @@ fun DestinationScreen(
   val challengeId = state.captchaChallengeId
   val attemptId = state.captchaAttemptId
   val appId = state.captchaAppId
-  if (state.captchaDialogOpen && challengeId != null && attemptId != null && appId != null) {
+  if (isCurrentPage && state.captchaDialogOpen && challengeId != null && attemptId != null && appId != null) {
     CaptchaChallengeDialog(
       appId = appId,
       attemptId = attemptId,
@@ -562,10 +569,33 @@ fun DestinationUserHeader(
   data: cn.heyread.app.data.remote.DestinationData?,
   target: DestinationTarget,
   noImages: Boolean,
+  isCurrentPage: Boolean = true,
 ) {
+  val avatar = if (noImages) {
+    null
+  } else {
+    normalizedAvatarUrl(data?.profile?.avatarUrl) ?: normalizedAvatarUrl(target.iconUrl)
+  }
+  val profile = data?.profile ?: avatar?.let {
+    AuthorProfile(data?.title ?: target.name, userId = target.id)
+  }
+  var previewOpen by remember(target.id, avatar) { mutableStateOf(false) }
+  LaunchedEffect(isCurrentPage) { if (!isCurrentPage) previewOpen = false }
+  if (previewOpen && isCurrentPage && avatar != null) {
+    MediaPreviewOverlay(
+      image = MediaImage(avatar, description = "${profile?.name.orEmpty()} 头像"),
+      onDismiss = { previewOpen = false },
+    )
+  }
   Column(Modifier.fillMaxWidth().testTag("destination-user-profile")) {
-    if (data?.profile != null) ProfileRow(data.profile, data.title, noImages)
-    else Text(data?.title ?: target.name.ifBlank { "用户主页" }, fontWeight = FontWeight.Bold)
+    if (profile != null) {
+      ProfileRow(
+        profile.copy(avatarUrl = avatar),
+        data?.title ?: target.name,
+        noImages,
+        onAvatarClick = if (isCurrentPage) { _ -> previewOpen = true } else null,
+      )
+    } else Text(data?.title ?: target.name.ifBlank { "用户主页" }, fontWeight = FontWeight.Bold)
     Text(
       "ID ${data?.profile?.userId ?: target.id}",
       Modifier.padding(start = 4.dp, top = 2.dp),

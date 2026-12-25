@@ -11,9 +11,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -41,6 +44,7 @@ import cn.heyread.app.ui.motion.LocalSharedCoverIsDetail
 import cn.heyread.app.ui.motion.LocalSharedCoverOriginId
 import cn.heyread.app.ui.motion.SharedCoverCoordinator
 import cn.heyread.app.ui.screens.DestinationScreen
+import cn.heyread.app.ui.screens.DestinationUserHeader
 import cn.heyread.app.ui.theme.HeyReadTheme
 import cn.heyread.app.viewmodel.DestinationViewModel
 import cn.heyread.app.viewmodel.UiState
@@ -90,6 +94,26 @@ class ProfileTabRenderTest {
   @Test
   fun restoredProfileTabsKeepClippedRoundedCoversWithMotionDisabled() {
     exerciseProfileTabs(motionEnabled = false)
+  }
+
+  @Test
+  fun tappingProfileAvatarOpensDismissiblePreviewAndNoImagesDisablesIt() {
+    val target = DestinationTarget(DestinationType.USER, "42", "Reader")
+    val profile = AuthorProfile("Reader", "https://images.invalid/reader.png", userId = "42")
+    val noImages = mutableStateOf(false)
+    compose.setContent {
+      HeyReadTheme(theme = "light", motionEnabled = false) {
+        DestinationUserHeader(DestinationData("Reader", profile = profile), target, noImages.value)
+      }
+    }
+
+    compose.onNodeWithTag("profile-avatar-preview").performClick()
+    compose.onNodeWithTag("media-preview").assertIsDisplayed()
+    compose.onNodeWithTag("media-preview").performSemanticsAction(SemanticsActions.Dismiss)
+    compose.onNodeWithTag("media-preview").assertDoesNotExist()
+
+    compose.runOnIdle { noImages.value = true }
+    compose.onNodeWithTag("profile-avatar-preview").assertDoesNotExist()
   }
 
   private fun exerciseProfileTabs(motionEnabled: Boolean) {

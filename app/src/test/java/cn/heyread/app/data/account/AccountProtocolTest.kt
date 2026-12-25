@@ -528,13 +528,16 @@ class AccountProtocolTest {
         val response =
             JSONObject()
                 .put("user_pkey", "fake-test-token")
-                .put("account_detail", JSONObject().put("userid", "42").put("username", "Reader"))
+                .put("avatar", "null")
+                .put("account_detail", JSONObject().put("userid", "42").put("username", "Reader")
+                    .put("avartar", "//cdn.example/reader.png"))
         val result = repo.parseAuthenticatedSession(response) as QrPollResult.LoggedIn
         assertTrue(result.session.isValid)
         assertTrue(result.session.cookieHeader.contains("pkey=fake-test-token"))
         assertTrue(result.session.cookieHeader.contains("x_pkey=fake-test-token"))
         assertTrue(result.session.cookieHeader.contains("heybox_id=42"))
         assertEquals("Reader", result.session.nickname)
+        assertEquals("https://cdn.example/reader.png", result.session.avatarUrl)
         assertFalse(result.session.toString().contains("fake-test-token"))
     }
 

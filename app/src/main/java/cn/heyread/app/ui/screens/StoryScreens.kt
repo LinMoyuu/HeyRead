@@ -1,8 +1,11 @@
 package cn.heyread.app.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.lazy.staggeredgrid.*
 import cn.heyread.app.navigation.LocalPhotoCards
+import cn.heyread.app.navigation.LocalFeedPaneWidths
+import kotlin.math.roundToInt
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.*
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -30,14 +33,19 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -70,13 +78,18 @@ import cn.heyread.app.ui.components.ContentBlockingScope
 import cn.heyread.app.ui.components.LocalContentBlockingCardActions
 import cn.heyread.app.ui.components.LocalPaneContentActive
 import cn.heyread.app.ui.components.LocalPaneResizeEpoch
+import cn.heyread.app.ui.components.LocalPaneWidthAnimating
 import cn.heyread.app.ui.components.LocalScrollChrome
 import cn.heyread.app.ui.components.ScrollChromePage
 import cn.heyread.app.ui.components.ScrollChromeState
+import cn.heyread.app.ui.components.ScrollChromeTopBar
 import cn.heyread.app.ui.components.rememberScrollChromeState
 import cn.heyread.app.ui.components.rememberScrollChromeConnection
+import cn.heyread.app.data.model.ArticleBlock
 import cn.heyread.app.ui.components.MediaImageThumbnail
-import cn.heyread.app.ui.components.MediaPreviewDialog
+import cn.heyread.app.ui.components.articleThumbnailRequest
+import cn.heyread.app.ui.components.rememberMediaPreviewSource
+import cn.heyread.app.ui.components.MediaPreviewOverlay
 import cn.heyread.app.ui.components.MotionAlertDialog
 import cn.heyread.app.ui.components.MotionButton
 import cn.heyread.app.ui.components.PageTopBar
@@ -95,6 +108,8 @@ import cn.heyread.app.ui.components.scaledListSpacing
 import cn.heyread.app.ui.components.splitReaderParagraphs
 import cn.heyread.app.ui.components.toComposeFontFamily
 import cn.heyread.app.ui.motion.HomeLayoutPaginationGate
+import cn.heyread.app.ui.motion.shouldPrefetchHomePage
+import kotlinx.coroutines.flow.first
 import cn.heyread.app.ui.motion.LocalMotionEnabled
 import cn.heyread.app.ui.motion.LocalSharedCoverCoordinator
 import cn.heyread.app.ui.motion.LocalSharedCoverEntryId
@@ -161,6 +176,7 @@ fun FeedScreen(
     LocalSharedCoverCoordinator.current,
   )
   val motion = LocalMotionEnabled.current
+  val animateFeedCards = motion && !isWaterfallGridResizing()
   val scrollChrome = LocalScrollChrome.current
   val searchFocusRequester = remember { FocusRequester() }
   val focusManager = LocalFocusManager.current
@@ -197,6 +213,9 @@ fun FeedScreen(
       interactions = listState.interactionSource,
     )
   val visibleStories = blocking.items
+  val showFeedPlaceholders = visibleStories.isEmpty() && feed.error == null &&
+    (blocking.loading || feed.loading || !feed.hasRequested)
+  val waterfall = cn.heyread.app.navigation.LocalWaterfall.current
   val homeLayoutGateSaver =
     listSaver<HomeLayoutPaginationGate, String>(
       save = { listOf(it.observedLayout.name, it.suppressAutoPagination.toString()) },
@@ -222,6 +241,9 @@ fun FeedScreen(
     homeLayoutGate = homeLayoutGate.userScrolled()
     vm.loadMore(feedTab)
   }
+  val openFeedStory = rememberWaterfallStoryFocus(
+    listState, selectedStoryIdentity, isCurrentPage, onOpen,
+  )
   val storyKeys =
     remember(visibleStories) { visibleStories.map { "${it.source}:${it.id}" }.toSet() }
   val firstBatch = rememberFirstVisibleBatch(listIdentity, listState, storyKeys, motion)
@@ -237,6 +259,7 @@ fun FeedScreen(
     feed.items.size,
     visibleStories.size,
     feed.loadingMore,
+    feed.loading,
     feed.refreshing,
     feed.hasMore,
     feed.error,
@@ -244,21 +267,22 @@ fun FeedScreen(
     blocking.canAutoPaginate,
   ) {
     snapshotFlow {
-        (listState.layoutInfo.visibleItemsInfo.maxOfOrNull { it.index } ?: -1) to
-          homeLayoutGate.suppressAutoPagination
+        val layout = listState.layoutInfo
+        val last = layout.visibleItemsInfo.maxOfOrNull { it.index } ?: -1
+        shouldPrefetchHomePage(layout.totalItemsCount, last, layout.visibleItemsInfo.size) &&
+          !homeLayoutGate.suppressAutoPagination
       }
-      .collect { (last, paginationSuppressed) ->
+      .collect { nearEnd ->
         if (
           isCurrentPage &&
-            !paginationSuppressed &&
+            nearEnd &&
             blocking.canAutoPaginate &&
             feed.error == null &&
             feed.hasMore &&
             !feed.loading &&
             !feed.refreshing &&
             !feed.loadingMore &&
-            feed.items.isNotEmpty() &&
-            listState.layoutInfo.totalItemsCount - last <= 3
+            visibleStories.isNotEmpty()
         )
           vm.loadMore(feedTab)
       }
@@ -414,8 +438,13 @@ fun FeedScreen(
           }
         if (blocking.loading || blocking.error != null || blocking.matchedCount > 0)
           feedHeader(key = "content-blocking-notice-feed") { ContentBlockingNotice(blocking) }
-        if (feed.items.isEmpty() && feed.loading && feed.error == null && !blocking.loading)
-          feedHeader { FeedSkeletonCards(motion, isCurrentPage) }
+        if (showFeedPlaceholders) {
+          if (waterfall) {
+            items(8, key = { "feed-placeholder:$it" }) { index ->
+              WaterfallLoadingCard(index, motion && isCurrentPage)
+            }
+          } else feedHeader(key = "feed-placeholder-list") { FeedSkeletonCards(motion, isCurrentPage) }
+        }
         feed.error?.let {
           feedHeader {
             Surface(
@@ -451,7 +480,7 @@ fun FeedScreen(
             }
           }
         }
-        if (feed.items.isEmpty() && !feed.loading && feed.error == null && !blocking.loading)
+        if (feed.items.isEmpty() && !showFeedPlaceholders && feed.error == null)
           feedHeader {
             if (feed.source == Source.HEYBOX && feed.channel != Channel.RECOMMEND && feed.hasMore) {
               EmptyState("本页暂无${feed.channel.label}内容", "继续读取后续内容。", explicitLoadMore, "继续加载")
@@ -489,14 +518,14 @@ fun FeedScreen(
         if (visibleStories.isNotEmpty())
           item(key = "${visibleStories.first().source}:${visibleStories.first().id}") {
             val story = visibleStories.first()
-            StaggeredCard("${story.source}:${story.id}", firstBatch, animatedKeys, motion) {
+            StaggeredCard("${story.source}:${story.id}", firstBatch, animatedKeys, animateFeedCards, initialAlpha = .78f) {
               HomeStoryCard(
                 story,
                 ui.homeLayout,
                 featured = true,
                 photoCard = LocalPhotoCards.current,
                 noImages = ui.noImages,
-                onOpen = onOpen,
+                onOpen = openFeedStory,
                 onOpenSection = onOpenSection,
                 selected = "${story.source}:${story.id}" == selectedStoryIdentity,
               )
@@ -505,28 +534,37 @@ fun FeedScreen(
         itemsIndexed(visibleStories.drop(1), key = { _, story -> "${story.source}:${story.id}" }) {
           index,
           story ->
-          StaggeredCard("${story.source}:${story.id}", firstBatch, animatedKeys, motion) {
+          StaggeredCard("${story.source}:${story.id}", firstBatch, animatedKeys, animateFeedCards, initialAlpha = .78f) {
             HomeStoryCard(
               story,
               ui.homeLayout,
               featured = false,
               photoCard = LocalPhotoCards.current,
               noImages = ui.noImages,
-              onOpen = onOpen,
+              onOpen = openFeedStory,
               onOpenSection = onOpenSection,
               selected = "${story.source}:${story.id}" == selectedStoryIdentity,
             )
           }
         }
-        if (feed.hasMore && feed.error == null)
+        if (feed.hasMore && feed.error == null && !showFeedPlaceholders)
           feedHeader {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-              if (feed.loadingMore)
-                CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-              else
-                TextButton(onClick = explicitLoadMore) {
-                  Text(if (visibleStories.isEmpty()) "加载下一页" else "加载更多")
+            Row(
+              Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.Center,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              TextButton(onClick = explicitLoadMore, enabled = !feed.loadingMore) {
+                Box(contentAlignment = Alignment.Center) {
+                  Text(
+                    if (visibleStories.isEmpty()) "加载下一页" else "加载更多",
+                    color = if (feed.loadingMore) androidx.compose.ui.graphics.Color.Transparent
+                      else androidx.compose.ui.graphics.Color.Unspecified,
+                  )
+                  if (feed.loadingMore)
+                    CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
                 }
+              }
               TextButton(onClick = { vm.refresh(feedTab) }) { Text("刷新") }
               TextButton(onClick = { if (games) focusSteamSearch() else onSearch() }) {
                 Text(if (games) "搜索 Steam 游戏" else "搜索")
@@ -590,8 +628,9 @@ internal fun HomeStoryCard(
   photoCard: Boolean = false,
 ) {
   val onBlockLongClick = rememberStoryCardBlockingLongClick(story)
+  val accentTitle = selected
   if (photoCard) {
-    PhotoStoryCard(story, noImages, onOpen, onBlockLongClick)
+    PhotoStoryCard(story, noImages, onOpen, onBlockLongClick, selected)
     return
   }
   val hasCover = !noImages && !story.image.isNullOrBlank()
@@ -607,9 +646,8 @@ internal fun HomeStoryCard(
         shadowElevation = 2.dp,
         border =
           BorderStroke(
-            if (selected) 2.dp else 0.8.dp,
-            if (selected) MaterialTheme.colorScheme.primary
-            else MaterialTheme.colorScheme.outlineVariant,
+            0.8.dp,
+            MaterialTheme.colorScheme.outlineVariant,
           ),
       ) {
         PressScaleColumn(
@@ -627,7 +665,7 @@ internal fun HomeStoryCard(
             )
           if (featured) {
             if (hasCover) Spacer(Modifier.height(8.dp))
-            HomeStoryText(story, largeTitle = true)
+            HomeStoryText(story, largeTitle = true, accentTitle = accentTitle)
           } else {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
               // The card adds 12 dp horizontal padding on each side (300 - 24).
@@ -640,7 +678,7 @@ internal fun HomeStoryCard(
                       Modifier.fillMaxWidth().height(122.dp).testTag("home-cover-${story.id}"),
                       story.source != Source.HEYBOX,
                     )
-                  HomeStoryText(story, Modifier.fillMaxWidth())
+                  HomeStoryText(story, Modifier.fillMaxWidth(), accentTitle = accentTitle)
                 }
               } else {
                 Row(
@@ -648,7 +686,7 @@ internal fun HomeStoryCard(
                   horizontalArrangement = Arrangement.spacedBy(12.dp),
                   verticalAlignment = Alignment.CenterVertically,
                 ) {
-                  HomeStoryText(story, Modifier.weight(1f))
+                  HomeStoryText(story, Modifier.weight(1f), accentTitle = accentTitle)
                   if (hasCover)
                     Cover(
                       story,
@@ -670,8 +708,8 @@ internal fun HomeStoryCard(
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         border =
           BorderStroke(
-            if (selected) 2.dp else 1.2.dp,
-            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+            1.2.dp,
+            MaterialTheme.colorScheme.outline,
           ),
       ) {
         PressScaleColumn(
@@ -692,7 +730,7 @@ internal fun HomeStoryCard(
                     Modifier.fillMaxWidth().height(122.dp).testTag("home-cover-${story.id}"),
                     story.source != Source.HEYBOX,
                   )
-                HomeStoryText(story, Modifier.fillMaxWidth())
+                HomeStoryText(story, Modifier.fillMaxWidth(), accentTitle = accentTitle)
               }
             } else {
               Row(
@@ -700,7 +738,7 @@ internal fun HomeStoryCard(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
               ) {
-                HomeStoryText(story, Modifier.weight(1f))
+                HomeStoryText(story, Modifier.weight(1f), accentTitle = accentTitle)
                 if (hasCover)
                   Cover(
                     story,
@@ -720,9 +758,8 @@ internal fun HomeStoryCard(
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         border =
           BorderStroke(
-            if (selected) 2.dp else 1.dp,
-            if (selected) MaterialTheme.colorScheme.primary
-            else MaterialTheme.colorScheme.outlineVariant,
+            1.dp,
+            MaterialTheme.colorScheme.outlineVariant,
           ),
       ) {
         PressScaleColumn(
@@ -740,7 +777,7 @@ internal fun HomeStoryCard(
               story.source != Source.HEYBOX,
             )
           Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp)) {
-            HomeStoryText(story, largeTitle = true)
+            HomeStoryText(story, largeTitle = true, accentTitle = accentTitle)
             Spacer(Modifier.height(4.dp))
             StoryMetadataRow(story, noImages, onOpenSection)
           }
@@ -754,11 +791,13 @@ private fun HomeStoryText(
   story: Story,
   modifier: Modifier = Modifier,
   largeTitle: Boolean = false,
+  accentTitle: Boolean = false,
 ) {
   Column(modifier.fillMaxWidth()) {
     Text(
       story.title,
-      fontWeight = FontWeight.SemiBold,
+      fontWeight = if (accentTitle) FontWeight.Bold else FontWeight.SemiBold,
+      color = if (accentTitle) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Unspecified,
       fontSize = if (largeTitle) 20.sp else 17.sp,
       lineHeight = if (largeTitle) 27.sp else 23.sp,
       maxLines = 3,
@@ -787,14 +826,10 @@ fun StoryRow(
   selected: Boolean = false,
 ) {
   val onBlockLongClick = rememberStoryCardBlockingLongClick(s)
+  val accentTitle = selected
   PressScaleColumn(
     modifier =
       Modifier.fillMaxWidth()
-        .then(
-          if (selected)
-            Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(12.dp))
-          else Modifier
-        )
         .testTag(
           if (selected) "story-row-selected-${s.source}-${s.id}"
           else "story-row-${s.source}-${s.id}"
@@ -808,7 +843,7 @@ fun StoryRow(
       if (maxWidth < 300.dp) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
           Cover(s, noImages, Modifier.fillMaxWidth().height(122.dp))
-          StoryRowText(s, Modifier.fillMaxWidth())
+          StoryRowText(s, Modifier.fillMaxWidth(), accentTitle)
         }
       } else {
         Row(
@@ -816,7 +851,7 @@ fun StoryRow(
           horizontalArrangement = Arrangement.spacedBy(14.dp),
           verticalAlignment = Alignment.CenterVertically,
         ) {
-          StoryRowText(s, Modifier.weight(1f))
+          StoryRowText(s, Modifier.weight(1f), accentTitle)
           Cover(s, noImages, Modifier.size(width = 104.dp, height = 82.dp))
         }
       }
@@ -851,12 +886,13 @@ private fun rememberStoryCardBlockingLongClick(story: Story): (() -> Unit)? {
 }
 
 @Composable
-private fun StoryRowText(story: Story, modifier: Modifier = Modifier) {
+private fun StoryRowText(story: Story, modifier: Modifier = Modifier, accentTitle: Boolean = false) {
   Column(modifier) {
     Spacer(Modifier.height(5.dp))
     Text(
       story.title,
-      fontWeight = FontWeight.SemiBold,
+      fontWeight = if (accentTitle) FontWeight.Bold else FontWeight.SemiBold,
+      color = if (accentTitle) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Unspecified,
       fontSize = 17.sp,
       lineHeight = 23.sp,
       maxLines = 2,
@@ -888,7 +924,12 @@ internal fun Cover(
   val sharedCoordinator = LocalSharedCoverCoordinator.current
   val stableFeedCover = !isDetail && (sharedCoordinator != null || cn.heyread.app.navigation.LocalWaterfall.current)
   var retry by remember(s.image) { mutableIntStateOf(0) }
-  var imageState by remember(s.image) { mutableStateOf<AsyncImagePainter.State?>(null) }
+  var imageState by remember(s.image, retry, noImages) {
+    mutableStateOf<AsyncImagePainter.State?>(null)
+  }
+  val feedCover = !isDetail && !noImages && s.image != null
+  val coverMotion = feedCover && LocalMotionEnabled.current && !isWaterfallGridResizing()
+  val success = imageState as? AsyncImagePainter.State.Success
   val identity = storyCoverSharedIdentity(s.source.name, s.id, s.image, sharedOrigin, !noImages)
   val painter = (imageState as? AsyncImagePainter.State.Success)?.painter
   val isAnimated =
@@ -919,29 +960,30 @@ internal fun Cover(
         else Modifier
       }
   val frame = if (naturalAspect) {
-    var ratio by rememberSaveable(s.image) { mutableFloatStateOf(1f) }
-    val size = painter?.intrinsicSize
-    if (size != null && size != androidx.compose.ui.geometry.Size.Unspecified) {
-      SideEffect { ratio = photoAspectRatio(size.width, size.height) }
-    }
-    modifier.aspectRatio(ratio)
+    modifier.aspectRatio(feedCoverRatio(s, success, coverMotion))
   } else modifier
+  val imageAlpha = if (feedCover) feedCoverAlpha(success, coverMotion) else null
   Box(
     frame
       .then(sharedModifier)
       .clip(RoundedCornerShape(if (naturalAspect) 14.dp else 18.dp))
       .background(
-        if (!noImages && imageState is AsyncImagePainter.State.Success) Color.Transparent
+        if (feedCover) MaterialTheme.colorScheme.surfaceContainerHigh
+        else if (!noImages && success != null) Color.Transparent
         else Color(0xFF272E39)
       ),
     contentAlignment = Alignment.BottomStart,
   ) {
+    if (feedCover && success == null && imageState !is AsyncImagePainter.State.Error &&
+        coverMotion && LocalPaneContentActive.current && !isHidden) {
+      FeedCoverLoading(Modifier.matchParentSize())
+    }
     if (!noImages && s.image != null)
       AnimatedImage(
         model =
-          remember(context, s.image, retry, stableFeedCover) {
+          remember(context, s.image, retry, stableFeedCover, naturalAspect) {
             ImageRequest.Builder(context).data(s.image).apply {
-              if (stableFeedCover) {
+              if (stableFeedCover || naturalAspect) {
                 // Keep one decoded thumbnail while the layout remeasures around the divider.
                 val key = "feed-cover:${s.image}:$retry"
                 size(1080, 1080)
@@ -956,7 +998,9 @@ internal fun Cover(
             }.build()
           },
         contentDescription = null,
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().then(
+          if (imageAlpha == null) Modifier else Modifier.graphicsLayer { alpha = imageAlpha.value }
+        ),
         contentScale = ContentScale.Crop,
         onState = { imageState = it },
       )
@@ -994,6 +1038,31 @@ internal fun storyCoverSharedIdentity(
     return null
   if (!imageUrl.startsWith("https://", ignoreCase = true)) return null
   return "story-cover:$originEntryId:$source:$id:$imageUrl"
+}
+
+@Composable
+private fun WaterfallLoadingCard(index: Int, motion: Boolean) {
+  Surface(
+    Modifier.fillMaxWidth().testTag("feed-waterfall-placeholder"),
+    color = MaterialTheme.colorScheme.surfaceContainerLow,
+    shape = RoundedCornerShape(16.dp),
+  ) {
+    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      Box(
+        Modifier.fillMaxWidth().aspectRatio(if (index % 3 == 0) .9f else 1.55f)
+          .clip(RoundedCornerShape(12.dp))
+          .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+      ) {
+        if (motion) FeedCoverLoading(Modifier.matchParentSize())
+      }
+      Box(Modifier.fillMaxWidth(.76f).height(10.dp).background(
+        MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(5.dp),
+      ))
+      Box(Modifier.fillMaxWidth(.45f).height(8.dp).background(
+        MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(4.dp),
+      ))
+    }
+  }
 }
 
 @Composable
@@ -1613,6 +1682,9 @@ internal fun DetailPagerPages(
   commentsContent: @Composable () -> Unit,
   chrome: ScrollChromeState? = null,
   header: @Composable () -> Unit = {},
+  headerWithTabs: (@Composable ((@Composable () -> Unit)?) -> Unit)? = null,
+  authorContent: (@Composable (active: Boolean, inputEnabled: Boolean) -> Unit)? = null,
+  articleActions: (@Composable () -> Unit)? = null,
 ) {
   val parentPaneActive = LocalPaneContentActive.current
   val pagerScope = rememberCoroutineScope()
@@ -1629,71 +1701,94 @@ internal fun DetailPagerPages(
     snapshotFlow { state.isScrollInProgress }
       .collect { scrolling -> if (scrolling) currentOnPageScrollStarted() }
   }
-  ScrollChromePage(
-    chrome = chrome,
-    modifier = modifier,
-    initialTopHeight = if (pageCount > 1) 112.dp else 64.dp,
-    topBar = {
-      Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)) {
-        header()
-        if (pageCount > 1) {
-          TabRow(
-            selectedTabIndex = state.currentPage,
-            modifier = Modifier.testTag("article-detail-tabs"),
-            indicator = { tabPositions ->
-              val tabDistance = tabPositions[1].left - tabPositions[0].left
-              val indicatorWidth = tabPositions[0].width
-              val physicalDirection =
-                if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1f else -1f
-              val moving = state.isScrollInProgress
-              Box(
-                Modifier.fillMaxWidth()
-                  .wrapContentSize(Alignment.BottomStart)
-                  .width(indicatorWidth)
-                  .height(2.dp)
-                  .then(
-                    if (moving) {
-                      Modifier.graphicsLayer {
-                        val logicalPage =
-                          (state.currentPage + state.currentPageOffsetFraction).coerceIn(
-                            0f,
-                            (pageCount - 1).toFloat(),
-                          )
-                        translationX =
-                          physicalDirection * (tabPositions[0].left + tabDistance * logicalPage).toPx()
-                      }
-                    } else {
-                      Modifier.offset(x = tabPositions[state.currentPage].left)
-                    }
-                  )
-                  .background(MaterialTheme.colorScheme.primary)
-                  .testTag("article-detail-indicator")
-              )
-            },
-          ) {
-            Tab(
-              selected = state.currentPage == 0,
-              onClick = { selectPage(0) },
-              enabled = routeActive && parentPaneActive,
-              modifier = Modifier.testTag("article-tab-body"),
-              text = { Text("正文") },
+  val density = LocalDensity.current
+  val direction = if (LocalLayoutDirection.current == LayoutDirection.Ltr) -1f else 1f
+  var topHeight by remember(pageCount > 1, density) {
+    mutableStateOf(if (pageCount > 1 && headerWithTabs == null) 112.dp else 64.dp)
+  }
+  var actionsHeight by remember(density) { mutableStateOf(0.dp) }
+  val hasAuthor = pageCount == 3 && authorContent != null
+  val articleChromeInput = routeActive && parentPaneActive && state.settledPage < 2
+  // The article chrome stays fixed for body/comments, then moves with the comments edge.
+  val articleChromeMotion = if (hasAuthor) Modifier.graphicsLayer {
+    val progress = (state.currentPage + state.currentPageOffsetFraction - 1f).coerceIn(0f, 1f)
+    translationX = direction * size.width * progress
+  } else Modifier
+  val tabs: (@Composable () -> Unit)? = if (pageCount > 1) {
+    {
+    TabRow(
+      selectedTabIndex = state.currentPage.coerceAtMost(1),
+      modifier = if (headerWithTabs == null) Modifier.testTag("article-detail-tabs")
+        else Modifier.widthIn(max = 192.dp).testTag("article-detail-tabs"),
+      divider = {},
+      indicator = { tabPositions ->
+        val tabDistance = tabPositions[1].left - tabPositions[0].left
+        val indicatorWidth = tabPositions[0].width
+        val physicalDirection =
+          if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1f else -1f
+        val moving = state.isScrollInProgress
+        Box(
+          Modifier.fillMaxWidth()
+            .wrapContentSize(Alignment.BottomStart)
+            .width(indicatorWidth)
+            .height(3.dp)
+            .then(
+              if (moving) {
+                Modifier.graphicsLayer {
+                  val logicalPage =
+                    (state.currentPage + state.currentPageOffsetFraction).coerceIn(
+                      0f,
+                      1f,
+                    )
+                  translationX =
+                    physicalDirection * (tabPositions[0].left + tabDistance * logicalPage).toPx()
+                }
+              } else {
+                Modifier.offset(x = tabPositions[state.currentPage.coerceAtMost(1)].left)
+              }
             )
-            Tab(
-              selected = state.currentPage == 1,
-              onClick = { selectPage(1) },
-              enabled = routeActive && parentPaneActive,
-              modifier = Modifier.testTag("article-tab-comments"),
-              text = { Text(commentLabel) },
-            )
-          }
+            .testTag("article-detail-indicator"),
+          contentAlignment = Alignment.Center,
+        ) {
+          Box(Modifier.width(26.dp).fillMaxHeight()
+            .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(50)))
         }
+      },
+    ) {
+      Tab(
+        selected = state.currentPage == 0,
+        onClick = { selectPage(0) },
+        enabled = routeActive && parentPaneActive,
+        modifier = Modifier.testTag("article-tab-body"),
+        text = { Text("正文", fontSize = 14.sp, maxLines = 1) },
+      )
+      Tab(
+        selected = state.currentPage >= 1,
+        onClick = { selectPage(1) },
+        enabled = routeActive && parentPaneActive,
+        modifier = Modifier.testTag("article-tab-comments"),
+        text = { Text(commentLabel, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+      )
+    }
+    }
+  } else null
+  val articleHeader: @Composable () -> Unit = {
+    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)
+      .onSizeChanged { topHeight = with(density) { it.height.toDp() } }
+      .testTag("article-sliding-header")) {
+      if (headerWithTabs != null) headerWithTabs(tabs)
+      else {
+        header()
+        tabs?.invoke()
       }
-    },
-  ) { topOverlayHeight ->
+    }
+  }
+  Box(modifier.fillMaxSize().clipToBounds()) {
     HorizontalPager(
       state = state,
-      modifier = Modifier.weight(1f).fillMaxWidth(),
+      modifier = Modifier.fillMaxSize(),
       userScrollEnabled = pageCount > 1 && routeActive && parentPaneActive,
+      beyondViewportPageCount = if (hasAuthor && state.currentPage >= 1) 1 else 0,
       key = { page -> page },
     ) { page ->
       val pageActive = routeActive && parentPaneActive && state.settledPage == page
@@ -1702,14 +1797,42 @@ internal fun DetailPagerPages(
       CompositionLocalProvider(LocalPaneContentActive provides pageActive) {
         Box(
           Modifier.fillMaxSize()
-            .testTag(if (page == 0) "article-page-body" else "article-page-comments")
+            .testTag(
+              when (page) {
+                0 -> "article-page-body"
+                1 -> "article-page-comments"
+                else -> "article-page-author"
+              }
+            )
             .then(if (pageActive) Modifier else Modifier.semantics { hideFromAccessibility() })
             .pageInputGate(pageInputActive)
         ) {
-          CompositionLocalProvider(LocalDetailChromeTopPadding provides topOverlayHeight) {
-            if (page == 0) bodyContent() else commentsContent()
+          if (page == 2) {
+            authorContent?.invoke(pageActive, pageInputActive)
+          } else {
+            val overlay = chrome?.managesTop == true
+            Box(Modifier.fillMaxSize().padding(
+              top = if (overlay) 0.dp else topHeight,
+              bottom = if (articleActions != null) actionsHeight else 0.dp,
+            )) {
+              CompositionLocalProvider(LocalDetailChromeTopPadding provides if (overlay) topHeight else 0.dp) {
+                if (page == 0) bodyContent() else commentsContent()
+              }
+            }
           }
         }
+      }
+    }
+    Box(Modifier.fillMaxWidth().then(articleChromeMotion).pageInputGate(articleChromeInput)) {
+      ScrollChromeTopBar(chrome = chrome, content = articleHeader)
+    }
+    if (articleActions != null) {
+      Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+        .then(articleChromeMotion).pageInputGate(articleChromeInput)
+        .background(MaterialTheme.colorScheme.background)
+        .onSizeChanged { actionsHeight = with(density) { it.height.toDp() } }
+        .testTag("article-sliding-actions")) {
+        articleActions()
       }
     }
   }
@@ -1737,12 +1860,40 @@ fun DetailScreen(
   onOpenHashtag: ((ArticleLabel) -> Unit)? = null,
   isCurrentPage: Boolean = true,
   publicAttemptedForEntry: Boolean = false,
+  onAuthorPageVisible: (Boolean) -> Unit = {},
+  wideImagePage: Boolean = false,
+  swipeAuthorContent: (@Composable (AuthorProfile, () -> Unit, Boolean, Boolean) -> Unit)? = null,
 ) {
   val key = "${s.source}:${s.id}"
   val detailMotion = LocalMotionEnabled.current
-  val detailPageCount = if (s.source == Source.HEYBOX) 2 else 1
+  val article = account.fullArticles[key]
+  val profile = article?.authorProfile ?: s.authorProfile
+  val swipeAuthor = profile?.takeIf { !it.userId.isNullOrBlank() && swipeAuthorContent != null }
+  val detailPageCount = when {
+    s.source != Source.HEYBOX -> 1
+    swipeAuthor == null -> 2
+    else -> 3
+  }
   val pagerState =
     androidx.compose.runtime.key(key) { rememberPagerState(pageCount = { detailPageCount }) }
+  val latestAuthorVisibilityCallback by rememberUpdatedState(onAuthorPageVisible)
+  val authorPageVisible = isCurrentPage && LocalPaneContentActive.current &&
+    detailPageCount == 3 && pagerState.currentPage == 2
+  DisposableEffect(authorPageVisible) {
+    if (authorPageVisible) latestAuthorVisibilityCallback(true)
+    onDispose { if (authorPageVisible) latestAuthorVisibilityCallback(false) }
+  }
+  val pagerScope = rememberCoroutineScope()
+  val returnToComments: () -> Unit = {
+    pagerScope.launch {
+      if (detailMotion) pagerState.animateScrollToPage(1) else pagerState.scrollToPage(1)
+    }
+  }
+  BackHandler(
+    enabled = isCurrentPage && LocalPaneContentActive.current && detailPageCount == 3 &&
+      pagerState.currentPage == 2,
+    onBack = returnToComments,
+  )
   val sharedCoverCoordinator = LocalSharedCoverCoordinator.current
   val sharedCoverEntryId = LocalSharedCoverEntryId.current
   val bodyPageActive =
@@ -1812,14 +1963,12 @@ fun DetailScreen(
     mediaAccountIdentity = currentIdentity
   }
   val signedInHeybox = s.source == Source.HEYBOX && account.session != null
-  val article = account.fullArticles[key]
   val accountBlocks =
     remember(article?.blocks, s.feedVideo) {
       article?.blocks?.let { SharedArticleContentParser.withFeedVideo(it, s.feedVideo) }
     }
   val commentActionStates by commentActionsViewModel.states.collectAsState()
   val followStates by authorFollowViewModel.states.collectAsState()
-  val profile = article?.authorProfile ?: s.authorProfile
   val contentBlockTargets =
     remember(s, profile, article?.sections, article?.hashtags) {
       contentBlockStoryTargets(
@@ -1875,6 +2024,12 @@ fun DetailScreen(
     LocalSharedCoverCoordinator.current,
   )
   val displayBlocks = accountBlocks?.takeIf { it.isNotEmpty() } ?: s.detailBlocks.orEmpty()
+  val trailingImages = remember(displayBlocks) {
+    displayBlocks.takeLastWhile { it is ArticleBlock.Image }.filterIsInstance<ArticleBlock.Image>()
+  }
+  val showImageColumn = wideImagePage && !ui.noImages &&
+    (trailingImages.isNotEmpty() || !s.image.isNullOrBlank())
+
   val commentImageOccurrences =
     remember(article?.comments, account.replies, ui.noImages) {
       if (ui.noImages) emptyList()
@@ -1886,6 +2041,37 @@ fun DetailScreen(
   val articleImageGallery =
     remember(bodyImageOccurrences) { bodyImageOccurrences.map { it.block.toMediaImage() } }
   val articleImageOffsets = remember(displayBlocks) { articleImageOffsets(displayBlocks) }
+  val imageLoader = coil.compose.LocalImageLoader.current
+  val imageContext = LocalContext.current
+  val inlineBlockCount = displayBlocks.size - if (showImageColumn) trailingImages.size else 0
+  LaunchedEffect(bodyPageActive, ui.noImages, detailList, displayBlocks, inlineBlockCount, imageLoader) {
+    if (!bodyPageActive || ui.noImages || inlineBlockCount == 0) return@LaunchedEffect
+    val queued = mutableSetOf<String>()
+    val requests = ArrayDeque<coil.request.Disposable>()
+    try {
+      snapshotFlow {
+        detailList.layoutInfo.visibleItemsInfo.mapNotNull { item ->
+          val itemKey = item.key as? String ?: return@mapNotNull null
+          if (!itemKey.startsWith("detail-block:")) return@mapNotNull null
+          itemKey.substringBeforeLast(':').substringAfterLast(':').toIntOrNull()
+        }.maxOrNull() ?: -1
+      }.collect { lastVisible ->
+        val first = (lastVisible + 1).coerceAtMost(inlineBlockCount)
+        val ahead = displayBlocks.subList(first, minOf(inlineBlockCount, first + 16))
+        articleImageOccurrences(ahead).asSequence()
+          .map { it.block.toMediaImage() }
+          .filter { it.animationUrl == null && queued.add(it.previewUrl) }
+          .take(3)
+          .forEach { image ->
+            while (requests.size >= 4) requests.removeFirst().dispose()
+            requests.addLast(imageLoader.enqueue(articleThumbnailRequest(imageContext, image)))
+          }
+      }
+    } finally {
+      requests.forEach { it.dispose() }
+    }
+  }
+
   LaunchedEffect(
     bodyPageActive,
     commentsPageActive,
@@ -1978,26 +2164,34 @@ fun DetailScreen(
     ) {
       mutableStateListOf<String>()
     }
+  val comments = article?.comments.orEmpty()
+  val commentPositions = remember(comments) {
+    comments.mapIndexed { index, comment -> "comment:${comment.id}" to index }.toMap()
+  }
+  val commentsLoading = key in account.articleLoading
+  val commentPageError = account.articleErrors[key]
+  val commentsRefreshing = signedInHeybox && key in account.commentRefreshing
+  var lastAutoPageSize by remember(key, account.revision) { mutableIntStateOf(-1) }
   LaunchedEffect(
-    key,
-    commentsPageActive,
-    commentsList,
-    article?.hasMoreComments,
-    account.articleLoading,
-    account.articleErrors,
+    key, commentsPageActive, commentsList, commentPositions, signedInHeybox,
+    article?.hasMoreComments, article?.commentsError, commentsLoading, commentPageError,
+    commentsRefreshing, account.revision,
   ) {
-    snapshotFlow { commentsList.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
-      .collect { last ->
-        if (
-          commentsPageActive &&
-            signedInHeybox &&
-            article?.hasMoreComments == true &&
-            key !in account.articleLoading &&
-            key !in account.articleErrors &&
-            commentsList.layoutInfo.totalItemsCount - last <= 3
-        )
-          accountViewModel.loadMoreComments(s)
-      }
+    if (commentsRefreshing) lastAutoPageSize = -1
+    if (!commentsPageActive || !signedInHeybox || article?.hasMoreComments != true ||
+      commentsLoading || commentsRefreshing || commentPageError != null ||
+      article.commentsError != null || lastAutoPageSize == comments.size
+    ) return@LaunchedEffect
+
+    snapshotFlow {
+      val visible = commentsList.layoutInfo.visibleItemsInfo.mapNotNull { commentPositions[it.key] }
+      val last = visible.maxOrNull()
+      comments.isEmpty() ||
+        (last != null && comments.lastIndex - last <= visible.size.coerceIn(2, 6))
+    }.first { it }
+    // A duplicate-only page must not start an unbounded chain of automatic requests.
+    lastAutoPageSize = comments.size
+    accountViewModel.loadMoreComments(s)
   }
   val detailChrome = rememberScrollChromeState(
     enabled = ui.scrollChromeEnabled && ui.scrollChromeScope != "bottom",
@@ -2007,7 +2201,6 @@ fun DetailScreen(
   )
   val detailChromeSuspended =
     pagerState.isScrollInProgress || showCommentSheet || gameState.captchaRequired || gameState.captchaDialogOpen
-  val commentsRefreshing = signedInHeybox && key in account.commentRefreshing
   val bodyChromeConnection =
     rememberScrollChromeConnection(detailChrome, detailList, bodyPageActive, detailChromeSuspended)
   val commentsChromeConnection = rememberScrollChromeConnection(
@@ -2027,8 +2220,13 @@ fun DetailScreen(
       modifier = Modifier.weight(1f),
       onPageScrollStarted = { sharedCoverCoordinator?.cancelForEntry(sharedCoverEntryId) },
       chrome = detailChrome,
-      header = {
-        PageTopBar("文章详情", isRoot = false, onBack = onBack) {
+      authorContent = if (swipeAuthor != null && swipeAuthorContent != null) {
+        { active, inputEnabled ->
+          swipeAuthorContent(swipeAuthor, returnToComments, active, inputEnabled)
+        }
+      } else null,
+      headerWithTabs = { tabs ->
+        PageTopBar("文章详情", isRoot = false, onBack = onBack, titleContent = tabs) {
           if (gameState.captchaRequired && !gameState.captchaVerifying) {
             TextButton(
               onClick = articleGameViewModel::openCaptchaDialog,
@@ -2070,20 +2268,66 @@ fun DetailScreen(
           },
           modifier = Modifier.fillMaxSize(),
         ) {
+          Row(Modifier.fillMaxSize()) {
+            if (showImageColumn) {
+              val gallery = remember(trailingImages, s.image) {
+                trailingImages.map { it.toMediaImage() }.ifEmpty {
+                  listOfNotNull(s.image?.let { MediaImage(it, description = "文章封面") })
+                }
+              }
+              val imagePager = rememberPagerState { gallery.size }
+              Box(
+                Modifier.weight(0.42f).fillMaxHeight()
+                  .padding(start = 16.dp, top = topOverlayHeight + 12.dp, bottom = 12.dp)
+                  .testTag("article-image-column"),
+              ) {
+                HorizontalPager(
+                  state = imagePager,
+                  modifier = Modifier.fillMaxSize(),
+                  beyondViewportPageCount = if (gallery.size > 1) 1 else 0,
+                  userScrollEnabled = gallery.size > 1,
+                ) { index ->
+                  val media = gallery[index]
+                  MediaImageThumbnail(
+                    media, Modifier.fillMaxSize(), fitToBounds = true, articlePreview = true,
+                  ) {
+                    activeMedia = media
+                    activeMediaGallery = gallery
+                    activeMediaInitialIndex = index
+                    activeMediaSource = MediaPreviewSource.BODY
+                  }
+                }
+                if (gallery.size > 1) {
+                  Surface(
+                    modifier = Modifier.align(Alignment.BottomCenter).testTag("article-image-position"),
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                  ) {
+                    Text(
+                      "${imagePager.currentPage + 1}/${gallery.size}",
+                      Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                      style = MaterialTheme.typography.labelSmall,
+                    )
+                  }
+                }
+              }
+            }
           LazyColumn(
             state = detailList,
-            modifier = Modifier.fillMaxSize().nestedScroll(bodyChromeConnection).testTag("article-body-list"),
+            modifier = Modifier.weight(0.58f).fillMaxHeight().nestedScroll(bodyChromeConnection).testTag("article-body-list"),
             contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = topOverlayHeight + 18.dp, bottom = 18.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
           ) {
-            item(key = "detail-cover-item:$key") {
+            if (!showImageColumn) item(key = "detail-cover-item:$key") {
               val coverUrl = s.image?.takeIf { it.startsWith("https://", true) }
+              val coverPreviewSource = rememberMediaPreviewSource()
               Box(
                 Modifier.fillMaxWidth()
                   .height(220.dp)
                   .then(
                     if (!ui.noImages && coverUrl != null)
-                      Modifier.clickable {
+                      coverPreviewSource.modifier.clickable {
+                        coverPreviewSource.capture(coverUrl)
                         activeMedia =
                           MediaImage(coverUrl, description = "文章封面", animationUrl = coverUrl)
                         activeMediaGallery = null
@@ -2310,7 +2554,7 @@ fun DetailScreen(
               !showInitialSkeleton &&
                 (accountBlocks?.takeIf { it.isNotEmpty() } ?: s.detailBlocks).orEmpty().isNotEmpty()
             ) {
-              val blocks = accountBlocks?.takeIf { it.isNotEmpty() } ?: s.detailBlocks.orEmpty()
+              val blocks = if (showImageColumn) displayBlocks.dropLast(trailingImages.size) else displayBlocks
               itemsIndexed(
                 blocks,
                 key = { index, block -> "detail-block:$key:$index:${block::class.simpleName}" },
@@ -2346,7 +2590,7 @@ fun DetailScreen(
                     initialRevealBatch,
                     animatedRevealKeys,
                     bodyMotion,
-                    blockContent,
+                    content = blockContent,
                   )
                 } else blockContent()
               }
@@ -2424,6 +2668,7 @@ fun DetailScreen(
             item { Spacer(Modifier.height(12.dp)) }
           }
         }
+        }
       },
       commentsContent = {
         val topOverlayHeight = LocalDetailChromeTopPadding.current
@@ -2481,7 +2726,7 @@ fun DetailScreen(
                 }
               }
             } else {
-              account.articleErrors[key]?.let { error ->
+              commentPageError?.takeIf { comments.isEmpty() }?.let { error ->
                 item(key = "comments-error:$key") {
                   Text(error, color = MaterialTheme.colorScheme.error)
                   TextButton(
@@ -2492,7 +2737,7 @@ fun DetailScreen(
                   }
                 }
               }
-              if (key in account.articleLoading)
+              if (commentsLoading && comments.isEmpty())
                 item(key = "comments-loading:$key") {
                   LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
@@ -2517,7 +2762,7 @@ fun DetailScreen(
                   )
                 }
               }
-              items(article?.comments.orEmpty(), key = { "comment:${it.id}" }) { comment ->
+              items(comments, key = { "comment:${it.id}" }) { comment ->
                 CommentThreadCard(
                   comment = comment,
                   replies = account.replies[comment.id] ?: comment.replies,
@@ -2562,64 +2807,72 @@ fun DetailScreen(
               }
               if (article?.hasMoreComments == true)
                 item(key = "comments-more:$key") {
-                  TextButton(
-                    onClick = { accountViewModel.loadMoreComments(s) },
-                    enabled = key !in account.articleLoading,
-                  ) {
-                    Text("加载更多评论")
+                  when {
+                    commentsLoading && comments.isNotEmpty() ->
+                      Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                      }
+                    !commentsLoading && !commentsRefreshing && (comments.isNotEmpty() || commentPageError == null) -> {
+                      commentPageError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                      TextButton(onClick = { accountViewModel.loadMoreComments(s) }) {
+                        Text(if (commentPageError != null) "重试加载更多评论" else "加载更多评论")
+                      }
+                    }
                   }
                 }
             }
           }
         }
       },
+      articleActions = if (s.source == Source.HEYBOX) {
+        {
+          HorizontalDivider()
+          Row(
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            TextButton(
+              onClick = { if (signedInHeybox) socialViewModel.like(s) else onLogin() },
+              enabled = !signedInHeybox || (social.liked != null && !social.likeBusy),
+              modifier = Modifier.weight(1f),
+            ) {
+              Text(
+                "${if (social.liked == true) "♥" else "♡"} 喜欢${social.likeCount?.let { " · $it" } ?: ""}"
+              )
+            }
+            TextButton(
+              onClick = {
+                if (!signedInHeybox) onLogin()
+                else if (socialViewModel.selectCommentTarget(s, ReplyTarget.MainComment))
+                  showCommentSheet = true
+              },
+              modifier = Modifier.weight(1f),
+            ) {
+              Text("评论${social.commentCount?.let { " · $it" } ?: ""}")
+            }
+            TextButton(
+              onClick = {
+                if (!signedInHeybox) onLogin()
+                else
+                  socialViewModel.favorite(s) { saved -> accountViewModel.noteCloudFavorite(s, saved) }
+              },
+              enabled = !signedInHeybox || (social.favorited != null && !social.favoriteBusy),
+              modifier = Modifier.weight(1f),
+            ) {
+              Text("${if (social.favorited == true) "★" else "☆"} 收藏")
+            }
+          }
+          social.error?.let {
+            Text(
+              it,
+              color = MaterialTheme.colorScheme.error,
+              modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+          }
+        }
+      } else null,
     )
-    if (s.source == Source.HEYBOX) {
-      HorizontalDivider()
-      Row(
-        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        TextButton(
-          onClick = { if (signedInHeybox) socialViewModel.like(s) else onLogin() },
-          enabled = !signedInHeybox || (social.liked != null && !social.likeBusy),
-          modifier = Modifier.weight(1f),
-        ) {
-          Text(
-            "${if (social.liked == true) "♥" else "♡"} 喜欢${social.likeCount?.let { " · $it" } ?: ""}"
-          )
-        }
-        TextButton(
-          onClick = {
-            if (!signedInHeybox) onLogin()
-            else if (socialViewModel.selectCommentTarget(s, ReplyTarget.MainComment))
-              showCommentSheet = true
-          },
-          modifier = Modifier.weight(1f),
-        ) {
-          Text("评论${social.commentCount?.let { " · $it" } ?: ""}")
-        }
-        TextButton(
-          onClick = {
-            if (!signedInHeybox) onLogin()
-            else
-              socialViewModel.favorite(s) { saved -> accountViewModel.noteCloudFavorite(s, saved) }
-          },
-          enabled = !signedInHeybox || (social.favorited != null && !social.favoriteBusy),
-          modifier = Modifier.weight(1f),
-        ) {
-          Text("${if (social.favorited == true) "★" else "☆"} 收藏")
-        }
-      }
-      social.error?.let {
-        Text(
-          it,
-          color = MaterialTheme.colorScheme.error,
-          modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-        )
-      }
-    }
   }
   val currentMediaIdentity = account.session?.userId to account.revision
   val mediaPreviewPageActive =
@@ -2630,7 +2883,7 @@ fun DetailScreen(
     }
   if (!ui.noImages && mediaAccountIdentity == currentMediaIdentity && mediaPreviewPageActive)
     activeMedia?.let { image ->
-      MediaPreviewDialog(
+      MediaPreviewOverlay(
         image = image,
         gallery = activeMediaGallery ?: listOf(image),
         initialIndex = activeMediaInitialIndex,
@@ -2999,6 +3252,7 @@ private fun ArticleImageBlock(
   if (!noImages)
     MediaImageThumbnail(
       image = media,
+      articlePreview = true,
       modifier =
         Modifier.fillMaxWidth()
           .padding(top = 8.dp)
@@ -3237,9 +3491,13 @@ fun MineScreen(
   onOpenOwnProfile: () -> Unit = {},
   onOpenSettingsCategory: ((SettingsCategory) -> Unit)? = null,
   selectedSettingsCategory: SettingsCategory? = null,
+  onResetDivider: (() -> Unit)? = null,
   isCurrentPage: Boolean = true,
   onOpen: (Story) -> Unit,
 ) {
+  LaunchedEffect(account.session?.userId, account.revision, ui.noImages, isCurrentPage) {
+    if (isCurrentPage && !ui.noImages) accountViewModel.loadMissingOwnAvatar()
+  }
   Column(
     Modifier.fillMaxSize()
       .background(MaterialTheme.colorScheme.background)
@@ -3272,6 +3530,8 @@ fun MineScreen(
       onRetryHistory = vm::retryHistory,
       onOpenCategory = onOpenSettingsCategory,
       selectedCategory = selectedSettingsCategory,
+      onResetSettings = vm::resetSettings,
+      onResetDivider = onResetDivider,
     )
   }
 }
@@ -3340,9 +3600,84 @@ private fun StoryRowPreview() {
 internal val LocalFeedInsets = staticCompositionLocalOf { PaddingValues() }
 internal val LocalFeedDividerDragging = compositionLocalOf { false }
 
+@Composable
+private fun isWaterfallGridResizing(): Boolean =
+  cn.heyread.app.navigation.LocalWaterfall.current &&
+    (LocalPaneWidthAnimating.current || LocalFeedDividerDragging.current)
+
+@Composable
+internal fun rememberWaterfallStoryFocus(
+  listState: androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState,
+  selectedStoryIdentity: String?,
+  isCurrentPage: Boolean,
+  onOpen: (Story) -> Unit,
+): (Story) -> Unit {
+  val waterfall = cn.heyread.app.navigation.LocalWaterfall.current
+  val resizing by rememberUpdatedState(isWaterfallGridResizing())
+  var clickedItem by remember(listState) { mutableStateOf<Pair<String, Int>?>(null) }
+  LaunchedEffect(listState, waterfall, isCurrentPage, selectedStoryIdentity) {
+    val target = selectedStoryIdentity ?: return@LaunchedEffect
+    if (!waterfall || !isCurrentPage) return@LaunchedEffect
+    val index = clickedItem?.takeIf { it.first == target }?.second ?: return@LaunchedEffect
+    clickedItem = null
+    // Let the pane start moving, then check the final layout before correcting the scroll.
+    androidx.compose.runtime.withFrameNanos {}
+    snapshotFlow { resizing }.first { !it }
+    androidx.compose.runtime.withFrameNanos {}
+    val layout = listState.layoutInfo
+    val visible = layout.visibleItemsInfo.firstOrNull { it.key == target }
+    val start = layout.viewportStartOffset + layout.beforeContentPadding
+    val end = layout.viewportEndOffset - layout.afterContentPadding
+    if (!listState.isScrollInProgress && index < layout.totalItemsCount &&
+      (visible == null || visible.offset.y < start ||
+        (visible.offset.y > start && visible.offset.y + visible.size.height > end))) {
+      listState.scrollToItem(visible?.index ?: index)
+    }
+  }
+  return { story ->
+    if (waterfall) {
+      val target = "${story.source}:${story.id}"
+      clickedItem = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == target }
+        ?.let { target to it.index }
+    }
+    onOpen(story)
+  }
+}
+
 internal fun waterfallColumnCount(widthDp: Float, spacingDp: Float, photo: Boolean): Int {
   val minimum = if (photo) 180f else 208f
   return ((widthDp + spacingDp) / (minimum + spacingDp)).toInt().coerceAtLeast(1)
+}
+
+// Interpolate the actual card widths, not the column count. The lane at the
+// divider can be partially visible, so a one-column feed never stretches to
+// fill the tablet and a wide feed never squeezes all its lanes into a side pane.
+internal data class MovingFeedCells(
+  val fullWidth: Dp,
+  val splitWidth: Dp,
+  val spacingDp: Dp,
+  val photo: Boolean,
+) : StaggeredGridCells {
+  override fun Density.calculateCrossAxisCellSizes(availableSize: Int, spacing: Int): IntArray {
+    val full = fullWidth.roundToPx()
+    val narrow = splitWidth.roundToPx()
+    val fullCount = waterfallColumnCount(fullWidth.value, spacingDp.value, photo)
+    val narrowCount = waterfallColumnCount(splitWidth.value, spacingDp.value, photo)
+    if (availableSize >= full || availableSize <= narrow || fullCount == narrowCount) {
+      val count = if (availableSize >= full) fullCount else narrowCount
+      return with(StaggeredGridCells.Fixed(count)) {
+        calculateCrossAxisCellSizes(availableSize, spacing)
+      }
+    }
+    val progress = (availableSize - narrow).toFloat() / (full - narrow)
+    val narrowPitch = (narrow + spacing).toFloat() / narrowCount
+    val fullPitch = (full + spacing).toFloat() / fullCount
+    val pitch = (narrowPitch + (fullPitch - narrowPitch) * progress).coerceAtLeast(spacing + 1f)
+    val lanes = kotlin.math.ceil(availableSize / pitch).toInt().coerceIn(narrowCount, fullCount)
+    return IntArray(lanes) { index ->
+      ((index + 1) * pitch).roundToInt() - (index * pitch).roundToInt() - spacing
+    }
+  }
 }
 
 @Composable
@@ -3356,20 +3691,55 @@ internal fun ResponsiveFeedGrid(
   val waterfall = cn.heyread.app.navigation.LocalWaterfall.current
   val direction = LocalLayoutDirection.current
   val insets = LocalFeedInsets.current
-  val dividerDragging = LocalFeedDividerDragging.current
+  val splitFrame = cn.heyread.app.navigation.LocalFeedSplitFrame.current
+  val threshold = with(LocalDensity.current) { 96.dp.toPx() }
+  var anchor by remember(state) { mutableStateOf<Pair<Int, Int>?>(null) }
+  var distance by remember(state) { mutableFloatStateOf(0f) }
+  val scrolling = remember(state) {
+    object : NestedScrollConnection {
+      override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+        if (anchor != null && source == NestedScrollSource.UserInput) {
+          distance += kotlin.math.abs(consumed.y)
+        }
+        return Offset.Zero
+      }
+    }
+  }
+  androidx.compose.runtime.SideEffect {
+    if (splitFrame && anchor == null) {
+      anchor = state.firstVisibleItemIndex to state.firstVisibleItemScrollOffset
+      distance = 0f
+    } else if (!splitFrame) {
+      val previous = anchor
+      if (previous != null) {
+        anchor = null
+        if (distance < threshold && previous.first < state.layoutInfo.totalItemsCount) {
+          state.requestScrollToItem(previous.first, previous.second)
+        }
+      }
+    }
+  }
   val spacing = if (photo) 16.dp else 12.dp
-  BoxWithConstraints(modifier) {
+  val paneWidths = LocalFeedPaneWidths.current
+  BoxWithConstraints(modifier.clipToBounds()) {
     val left = contentPadding.calculateLeftPadding(direction)
     val right = contentPadding.calculateRightPadding(direction)
-    val measuredColumns =
-      if (waterfall) waterfallColumnCount((maxWidth - left - right).value, spacing.value, photo) else 1
-    var settledColumns by remember(waterfall, photo) { mutableIntStateOf(measuredColumns) }
-    if (!dividerDragging) SideEffect { settledColumns = measuredColumns }
-    val columns = if (waterfall && dividerDragging) settledColumns else measuredColumns
+    val gridWidth = (maxWidth - left - right).coerceAtLeast(0.dp)
+    val cells = when {
+      !waterfall -> StaggeredGridCells.Fixed(1)
+      paneWidths != null -> remember(paneWidths, left, right, spacing, photo) {
+        MovingFeedCells(
+          (paneWidths.full - left - right).coerceAtLeast(0.dp),
+          (paneWidths.split - left - right).coerceAtLeast(0.dp),
+          spacing, photo,
+        )
+      }
+      else -> StaggeredGridCells.Fixed(waterfallColumnCount(gridWidth.value, spacing.value, photo))
+    }
     LazyVerticalStaggeredGrid(
-      columns = StaggeredGridCells.Fixed(columns),
+      columns = cells,
       state = state,
-      modifier = Modifier.fillMaxSize(),
+      modifier = Modifier.fillMaxSize().nestedScroll(scrolling),
       contentPadding = PaddingValues(
         start = if (direction == LayoutDirection.Ltr) left else right,
         end = if (direction == LayoutDirection.Ltr) right else left,

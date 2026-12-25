@@ -10,6 +10,23 @@ import org.junit.Test
 
 class DestinationRepositoryTest {
     @Test
+    fun avatarFallbackOnlyLoadsTheRequestedProfileAndPreservesTheImageUrl() = runBlocking {
+        val requests = mutableListOf<Request>()
+        var returnedId = "42"
+        val repository = DestinationRepository(execute = { request ->
+            requests += request
+            """{"status":"ok","result":{"account_detail":{"userid":"$returnedId","avatar":"http://example.org/unsafe","head_img":"//img.example/real.png?token=keep"}}}"""
+        })
+
+        assertEquals("https://img.example/real.png?token=keep", repository.loadUserAvatar("42"))
+        assertEquals("/bbs/app/profile/user/profile", requests.single().url.encodedPath)
+        assertEquals("42", requests.single().url.queryParameter("userid"))
+        assertNull(requests.single().header("Cookie"))
+        returnedId = "43"
+        assertNull(repository.loadUserAvatar("42"))
+    }
+
+    @Test
     fun sectionUsesMenuAndFeedsSchemaAndCarriesRawOffset() = runBlocking {
         val requests = mutableListOf<Request>()
         val repository =

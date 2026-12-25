@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -74,8 +75,11 @@ class TabletSettingsNavigationTest {
 
         clickOverviewCategory("settings-category-appearance")
         awaitTag("settings-detail-appearance")
-        compose.onNodeWithTag("mine-settings-root").assertDoesNotExist()
+        compose.onNodeWithTag("mine-settings-root").assertIsDisplayed()
         compose.onNodeWithTag("settings-detail-appearance").assertIsDisplayed()
+        val overviewRight = compose.onNodeWithTag("mine-settings-root").getBoundsInRoot().right
+        val detailLeft = compose.onNodeWithTag("settings-detail-appearance").getBoundsInRoot().left
+        assertTrue("settings card is to the right of the overview", detailLeft >= overviewRight)
 
         clickOverviewCategory("settings-category-data")
         awaitTag("settings-detail-data")
@@ -123,7 +127,7 @@ class TabletSettingsNavigationTest {
         compose.runOnIdle { width.floatValue = 1280f }
         compose.waitForIdle()
         compose.onNodeWithTag("settings-detail-data").assertIsDisplayed()
-        compose.onNodeWithTag("mine-settings-root").assertDoesNotExist()
+        compose.onNodeWithTag("mine-settings-root").assertIsDisplayed()
         compose.onNodeWithTag("settings-gateway").performScrollTo().assertExists()
         compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         compose.waitForIdle()
@@ -156,7 +160,7 @@ class TabletSettingsNavigationTest {
         compose.mainClock.advanceTimeBy(1_000)
         compose.waitForIdle()
         compose.onNodeWithTag("settings-detail-appearance").assertIsDisplayed()
-        compose.onNodeWithTag("mine-settings-root").assertDoesNotExist()
+        compose.onNodeWithTag("mine-settings-root").assertIsDisplayed()
         compose.mainClock.autoAdvance = true
         clickOverviewCategory("settings-category-data")
         awaitTag("settings-detail-data")
@@ -242,11 +246,6 @@ class TabletSettingsNavigationTest {
     }
 
     private fun clickOverviewCategory(tag: String) {
-        if (compose.onAllNodesWithTag("mine-settings-root").fetchSemanticsNodes().isEmpty()) {
-            compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-            compose.mainClock.advanceTimeBy(600)
-            compose.waitForIdle()
-        }
         compose.onAllNodesWithTag(tag)[0].performScrollTo().performClick()
     }
 }

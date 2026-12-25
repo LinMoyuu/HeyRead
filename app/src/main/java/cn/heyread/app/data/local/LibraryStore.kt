@@ -129,6 +129,16 @@ class LibraryStore internal constructor(
 
   suspend fun addHistory(s: Story) = withContext(Dispatchers.IO) { recordsStore.addHistory(s) }
 
+  suspend fun resetSettings() {
+    preferencesStore.edit { values ->
+      listOf(
+        theme, themeAccent, motionEnabled, scrollChromeEnabled, scrollChromeScope, noImages,
+        gateway, waterfallCardStyle, articleOpenMode, tabletLayout, homeLayout, contentBlockingConfigKey,
+        readingFontSize, readingLineHeight, readingParagraphSpacing, readingFontFamily,
+      ).forEach { values.remove(it) }
+    }
+  }
+
   suspend fun setTheme(v: String) {
     preferencesStore.edit { it[theme] = v }
   }

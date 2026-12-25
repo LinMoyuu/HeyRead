@@ -95,7 +95,6 @@ fun CommentThreadCard(
                 }
             }
         }
-        HorizontalDivider(Modifier.padding(top = 9.dp))
     }
 }
 
@@ -112,7 +111,7 @@ private fun CommentEntry(
     onProfileClick: ((cn.heyread.app.data.model.AuthorProfile) -> Unit)?,
     onImageGalleryClick: ((RemoteComment, Int) -> Unit)?,
 ) {
-    Column(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
         ProfileRow(
             comment.profile,
             comment.author,
@@ -134,7 +133,7 @@ private fun CommentEntry(
                     IconButton(
                         onClick = onSupport,
                         enabled = support.supported != null && !support.busy,
-                        modifier = Modifier.size(48.dp).testTag("comment-support-${comment.id}"),
+                        modifier = Modifier.size(36.dp).testTag("comment-support-${comment.id}"),
                     ) {
                         if (support.busy)
                             CircularProgressIndicator(Modifier.size(17.dp), strokeWidth = 2.dp)

@@ -1,8 +1,8 @@
 package cn.heyread.app.data.model
 
 enum class ArticleOpenMode(val key: String, val title: String, val description: String) {
-  RIGHT("right", "在右侧上方区域打开卡片", "在列表右侧阅读，点击其他文章时替换当前卡片"),
-  PAGE("page", "打开新页面", "在应用内进入文章详情页，返回后继续浏览列表");
+  RIGHT("right", "在右侧打开卡片", "在右栏打开文章或从文章进入的用户主页"),
+  PAGE("page", "打开新页面", "在应用内打开独立的文章或用户主页");
 
   companion object {
     fun fromStoredValue(value: String?): ArticleOpenMode? =

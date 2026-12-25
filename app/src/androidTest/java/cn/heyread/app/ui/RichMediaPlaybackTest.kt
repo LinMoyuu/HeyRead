@@ -11,6 +11,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
@@ -41,7 +43,7 @@ import cn.heyread.app.data.rich.OfficialEmojiCatalog
 import cn.heyread.app.ui.components.AnimatedImage
 import cn.heyread.app.ui.components.CommentImageThumbnail
 import cn.heyread.app.ui.components.MediaImageThumbnail
-import cn.heyread.app.ui.components.MediaPreviewDialog
+import cn.heyread.app.ui.components.MediaPreviewOverlay
 import cn.heyread.app.ui.components.RichText
 import cn.heyread.app.ui.screens.ArticleBlockContent
 import cn.heyread.app.ui.theme.HeyReadTheme
@@ -206,7 +208,7 @@ class RichMediaPlaybackTest {
                     }
                 }
                 activeMedia.value?.let { media ->
-                    MediaPreviewDialog(media, onDismiss = { activeMedia.value = null })
+                    MediaPreviewOverlay(media, onDismiss = { activeMedia.value = null })
                 }
             }
         }
@@ -221,12 +223,12 @@ class RichMediaPlaybackTest {
             screenshot.compress(Bitmap.CompressFormat.PNG, 100, it)
         }
         screenshot.recycle()
-        compose.onNodeWithTag("media-close").performClick()
+        compose.onNodeWithTag("media-preview").performSemanticsAction(SemanticsActions.Dismiss)
 
         compose.onNodeWithTag("v17-comment-gif").performClick()
         compose.onNodeWithTag("media-preview").assertExists()
         assertFramesChange("media-preview")
-        compose.onNodeWithTag("media-close").performClick()
+        compose.onNodeWithTag("media-preview").performSemanticsAction(SemanticsActions.Dismiss)
     }
 
     @Test

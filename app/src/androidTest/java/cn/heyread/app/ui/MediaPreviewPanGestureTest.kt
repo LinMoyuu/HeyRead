@@ -15,7 +15,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.platform.app.InstrumentationRegistry
 import cn.heyread.app.data.media.MediaImage
-import cn.heyread.app.ui.components.MediaPreviewDialog
+import cn.heyread.app.ui.components.MediaPreviewOverlay
 import cn.heyread.app.ui.theme.HeyReadTheme
 import coil.ImageLoader
 import coil.compose.LocalImageLoader
@@ -43,7 +43,7 @@ class MediaPreviewPanGestureTest {
     compose.setContent {
       CompositionLocalProvider(LocalImageLoader provides imageLoader) {
         HeyReadTheme("light") {
-          MediaPreviewDialog(
+          MediaPreviewOverlay(
             MediaImage(previewUrl = imageUrl, description = "合成拖动标记"),
             onDismiss = {},
           )

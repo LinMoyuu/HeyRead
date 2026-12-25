@@ -39,7 +39,7 @@ import androidx.compose.ui.unit.sp
 import cn.heyread.app.data.model.ArticleLabel
 import cn.heyread.app.data.model.Source
 import cn.heyread.app.data.model.Story
-import cn.heyread.app.ui.screens.normalizedAvatarUrl
+import cn.heyread.app.data.media.normalizedAvatarUrl
 import coil.compose.AsyncImage
 
 @Composable

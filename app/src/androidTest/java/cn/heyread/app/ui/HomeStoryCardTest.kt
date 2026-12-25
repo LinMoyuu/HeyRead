@@ -28,6 +28,7 @@ import cn.heyread.app.data.model.ArticleLabel
 import cn.heyread.app.data.model.HomeLayout
 import cn.heyread.app.data.model.Source
 import cn.heyread.app.data.model.Story
+import cn.heyread.app.data.model.StoryCoverSize
 import cn.heyread.app.ui.screens.HomeStoryCard
 import cn.heyread.app.ui.theme.HeyReadTheme
 import coil.ImageLoader
@@ -37,6 +38,7 @@ import coil.fetch.DrawableResult
 import coil.fetch.FetchResult
 import coil.fetch.Fetcher
 import coil.request.Options
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -193,10 +195,55 @@ class HomeStoryCardTest {
         }
     }
 
+    @Test
+    fun photoCoverUsesMetadataBeforeLoadAndKeepsTheSameFrameAfterward() {
+        val context = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
+        val gate = CompletableDeferred<Unit>()
+        val requested = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val story = sampleStory().copy(
+            image = "https://images.invalid/metadata-layout.jpg",
+            coverSize = StoryCoverSize(320, 180),
+        )
+        val loader = syntheticImageLoader(context, syntheticJpeg(), requested, gate)
+        try {
+            compose.setContent {
+                CompositionLocalProvider(LocalImageLoader provides loader) {
+                    HeyReadTheme("light") {
+                        Column(Modifier.width(200.dp)) {
+                            HomeStoryCard(story, HomeLayout.A, false, false, {}, photoCard = true)
+                            HomeStoryCard(
+                                story.copy(id = "unknown-ratio", coverSize = null),
+                                HomeLayout.A, false, false, {}, photoCard = true,
+                            )
+                        }
+                    }
+                }
+            }
+            compose.waitUntil(5_000) { requested.isNotEmpty() }
+            val known = compose.onNodeWithTag("home-cover-${story.id}", useUnmergedTree = true)
+            val unknown = compose.onNodeWithTag("home-cover-unknown-ratio", useUnmergedTree = true)
+            val reserved = known.fetchSemanticsNode().boundsInRoot
+            val fallback = unknown.fetchSemanticsNode().boundsInRoot
+            assertEquals(16f / 9f, reserved.width / reserved.height, 0.02f)
+            assertEquals(1f, fallback.width / fallback.height, 0.02f)
+
+            gate.complete(Unit)
+            compose.waitUntil(5_000) {
+                val bounds = unknown.fetchSemanticsNode().boundsInRoot
+                kotlin.math.abs(bounds.height - reserved.height) <= 1f
+            }
+            assertEquals(reserved, known.fetchSemanticsNode().boundsInRoot)
+        } finally {
+            gate.complete(Unit)
+            loader.shutdown()
+        }
+    }
+
     private fun syntheticImageLoader(
         context: Context,
         bytes: ByteArray,
         requested: MutableList<String>,
+        gate: CompletableDeferred<Unit>? = null,
     ): ImageLoader =
         ImageLoader.Builder(context)
             .components {
@@ -212,6 +259,7 @@ class HomeStoryCardTest {
                             return object : Fetcher {
                                 override suspend fun fetch(): FetchResult {
                                     requested += url
+                                    gate?.await()
                                     val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                                     return DrawableResult(
                                         android.graphics.drawable.BitmapDrawable(

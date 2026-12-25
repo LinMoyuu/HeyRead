@@ -275,6 +275,7 @@ fun StaggeredCard(
     batch: FirstVisibleBatch,
     animatedKeys: MutableList<String>,
     enabled: Boolean,
+    initialAlpha: Float = 0f,
     content: @Composable () -> Unit,
 ) {
   val slot = batch.keys.indexOf(key).takeIf { it in 0..5 } ?: -1
@@ -346,7 +347,7 @@ fun StaggeredCard(
           if (enabled && (progress != null || waitingForBatch))
               Modifier.graphicsLayer {
                 val currentProgress = progress?.value ?: 0f
-                alpha = currentProgress
+                alpha = initialAlpha + (1f - initialAlpha) * currentProgress
                 translationX = -hiddenOffsetX * (1f - currentProgress)
                 translationY = -hiddenOffsetY * (1f - currentProgress)
               }

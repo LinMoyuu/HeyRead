@@ -25,11 +25,15 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import cn.heyread.app.data.account.RemoteComment
 import cn.heyread.app.data.model.ArticleBlock
+import cn.heyread.app.ui.components.PageTopBar
 import cn.heyread.app.ui.components.CommentThreadCard
 import cn.heyread.app.ui.components.LocalPaneContentActive
 import cn.heyread.app.ui.theme.HeyReadTheme
@@ -58,12 +62,18 @@ class DetailPagerActivityTest {
           motionEnabled = false,
           commentLabel = "评论 · 12",
           modifier = Modifier.fillMaxSize(),
+          headerWithTabs = { tabs ->
+            PageTopBar("文章详情", isRoot = false, onBack = {}, titleContent = tabs)
+          },
           bodyContent = { ProductionBodyFixture(bodyListState) },
           commentsContent = { ProductionCommentsFixture(commentsListState) },
         )
       }
     }
 
+    val toolbar = nodeBounds(pageNode("page-top-bar"))
+    val tabs = nodeBounds(pageNode("article-detail-tabs"))
+    assertTrue("Article tabs stay inside the toolbar", tabs.top >= toolbar.top && tabs.bottom <= toolbar.bottom)
     compose.onNodeWithTag("article-body-list").performScrollToIndex(9)
     compose.onNodeWithText("正文段落 9", substring = true, useUnmergedTree = true).assertIsDisplayed()
     compose.onNodeWithTag("article-tab-comments").performClick()
@@ -76,6 +86,47 @@ class DetailPagerActivityTest {
     compose.onNodeWithText("正文段落 9", substring = true, useUnmergedTree = true).assertIsDisplayed()
 
     compose.onNodeWithTag("article-tab-comments").performClick()
+    compose.onNodeWithTag("article-tab-comments").assertIsSelected()
+    compose.onNodeWithText("测试评论 9", substring = true, useUnmergedTree = true).assertIsDisplayed()
+  }
+
+  @Test
+  fun authorPageFollowsTheDragWithArticleChromeAndReturnsToSameComments() {
+    val pager = showProductionPager(initialPage = 1, includeAuthor = true)
+    compose.onNodeWithTag("article-comments-list").performScrollToIndex(9)
+    val start = nodeBounds(pageNode("article-page-comments"))
+    val headerStart = nodeBounds(pageNode("article-sliding-header"))
+    val footerStart = nodeBounds(pageNode("article-sliding-actions"))
+    val page = pageNode("article-page-comments")
+    val point = page.layoutInfo.coordinates.localToScreen(Offset(start.width * .55f, start.height * .55f))
+    val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+    val downTime = SystemClock.uptimeMillis()
+    compose.mainClock.autoAdvance = false
+    try {
+      inject(automation, downTime, MotionEvent.ACTION_DOWN, point)
+      inject(automation, downTime, MotionEvent.ACTION_MOVE, Offset(point.x - start.width * .32f, point.y))
+      compose.mainClock.advanceTimeByFrame()
+      val comments = nodeBounds(pageNode("article-page-comments"))
+      val author = nodeBounds(pageNode("embedded-author-content"))
+      val header = nodeBounds(pageNode("article-sliding-header"))
+      val footer = nodeBounds(pageNode("article-sliding-actions"))
+      assertEquals(1, pager.settledPage)
+      assertTrue("The real author content is already moving into view", author.left < start.right - 20f)
+      assertEquals(comments.right, author.left, 2f)
+      assertEquals(comments.top, author.top, 2f)
+      assertEquals(comments.bottom, author.bottom, 2f)
+      assertEquals(comments.left - start.left, header.left - headerStart.left, 2f)
+      assertEquals(comments.left - start.left, footer.left - footerStart.left, 2f)
+    } finally {
+      runCatching { inject(automation, downTime, MotionEvent.ACTION_CANCEL, point) }
+      repeat(30) { compose.mainClock.advanceTimeByFrame() }
+      compose.mainClock.autoAdvance = true
+    }
+
+    compose.onNodeWithTag("article-page-comments").performTouchInput { swipeLeft() }
+    compose.onNodeWithTag("embedded-author-content").assertIsDisplayed()
+    compose.runOnIdle { assertEquals(2, pager.settledPage) }
+    compose.onNodeWithTag("article-page-author").performTouchInput { swipeRight() }
     compose.onNodeWithTag("article-tab-comments").assertIsSelected()
     compose.onNodeWithText("测试评论 9", substring = true, useUnmergedTree = true).assertIsDisplayed()
   }
@@ -568,6 +619,7 @@ class DetailPagerActivityTest {
     motionEnabled: Boolean = true,
     paneActive: Boolean = true,
     layoutDirection: LayoutDirection = LayoutDirection.Ltr,
+    includeAuthor: Boolean = false,
   ): androidx.compose.foundation.pager.PagerState {
     var state: androidx.compose.foundation.pager.PagerState? = null
     compose.setContent {
@@ -576,17 +628,30 @@ class DetailPagerActivityTest {
         LocalPaneContentActive provides paneActive,
       ) {
         HeyReadTheme("light") {
-          val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { 2 })
+          val count = if (includeAuthor) 3 else 2
+          val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { count })
           state = pagerState
+          val body = rememberLazyListState()
+          val comments = rememberLazyListState()
           DetailPagerPages(
             state = pagerState,
-            pageCount = 2,
+            pageCount = count,
             routeActive = routeActive,
             motionEnabled = motionEnabled,
             commentLabel = "评论 · 12",
             modifier = Modifier.fillMaxSize(),
-            bodyContent = { ProductionBodyFixture(rememberLazyListState()) },
-            commentsContent = { ProductionCommentsFixture(rememberLazyListState()) },
+            bodyContent = { ProductionBodyFixture(body) },
+            commentsContent = { ProductionCommentsFixture(comments) },
+            authorContent = if (includeAuthor) {
+              { _, _ ->
+                androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().testTag("embedded-author-content")) {
+                  androidx.compose.material3.Text("实际作者主页内容")
+                }
+              }
+            } else null,
+            articleActions = if (includeAuthor) {
+              { androidx.compose.material3.Text("文章操作") }
+            } else null,
           )
         }
       }

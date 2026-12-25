@@ -28,14 +28,17 @@ fun ProfileRow(
     isAuthor: Boolean = false,
     showLevel: Boolean = true,
     onProfileClick: ((AuthorProfile) -> Unit)? = null,
+    onAvatarClick: ((String) -> Unit)? = null,
     trailing: @Composable RowScope.() -> Unit = {},
 ) {
     val name = profile?.name?.takeIf(String::isNotBlank) ?: fallbackName
+    val previewSource = rememberMediaPreviewSource()
     val avatarSize = if (compact) 36.dp else 46.dp
+    val avatarUrl = profile?.avatarUrl?.takeUnless { noImages || it.isBlank() }
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
         Row(
             Modifier.weight(1f)
-                .heightIn(min = 48.dp)
+                .heightIn(min = if (compact) 36.dp else 48.dp)
                 .then(
                     if (!profile?.userId.isNullOrBlank() && onProfileClick != null)
                         Modifier.clickable { onProfileClick(profile!!) }
@@ -46,7 +49,20 @@ fun ProfileRow(
                 ),
             verticalAlignment = Alignment.Top,
         ) {
-            Box(Modifier.size(avatarSize)) {
+            Box(
+                Modifier.size(if (avatarUrl != null && onAvatarClick != null) 48.dp else avatarSize)
+                    .testTag("profile-avatar")
+                    .clip(CircleShape)
+                    .then(
+                        if (avatarUrl != null && onAvatarClick != null)
+                            previewSource.modifier.clickable(onClickLabel = "查看大图") {
+                                previewSource.capture(avatarUrl)
+                                onAvatarClick(avatarUrl)
+                            }
+                                .testTag("profile-avatar-preview")
+                        else Modifier,
+                    ),
+            ) {
                 Surface(
                     Modifier.fillMaxSize(),
                     shape = CircleShape,
@@ -60,9 +76,9 @@ fun ProfileRow(
                         )
                     }
                 }
-                if (!noImages && !profile?.avatarUrl.isNullOrBlank()) {
+                if (avatarUrl != null) {
                     AsyncImage(
-                        model = profile?.avatarUrl,
+                        model = avatarUrl,
                         contentDescription = "$name 头像",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize().clip(CircleShape),
@@ -71,8 +87,8 @@ fun ProfileRow(
             }
             Spacer(Modifier.width(10.dp))
             Column(
-                Modifier.weight(1f).padding(top = 1.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
+                Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(if (compact) 1.dp else 3.dp),
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -80,9 +96,10 @@ fun ProfileRow(
                 ) {
                     Text(
                         name,
-                        Modifier.weight(1f, fill = false),
+                        Modifier.weight(1f, fill = false).testTag("profile-name"),
                         fontWeight = FontWeight.SemiBold,
                         fontSize = if (compact) 13.sp else 15.sp,
+                        lineHeight = if (compact) 16.sp else 18.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -91,14 +108,17 @@ fun ProfileRow(
                         ?.takeIf { showLevel && it.isNotBlank() }
                         ?.let { level ->
                             Surface(
+                                modifier = Modifier.testTag("profile-level"),
                                 shape = MaterialTheme.shapes.extraSmall,
                                 color = MaterialTheme.colorScheme.tertiaryContainer,
                             ) {
                                 Text(
                                     level,
-                                    Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                    Modifier.padding(horizontal = 4.dp),
                                     color = MaterialTheme.colorScheme.onTertiaryContainer,
                                     fontSize = 10.sp,
+                                    lineHeight = 12.sp,
+                                    maxLines = 1,
                                     fontWeight = FontWeight.Bold,
                                 )
                             }
@@ -110,9 +130,11 @@ fun ProfileRow(
                         ) {
                             Text(
                                 "作者",
-                                Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                Modifier.padding(horizontal = 4.dp),
                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
                                 fontSize = 10.sp,
+                                lineHeight = 12.sp,
+                                maxLines = 1,
                             )
                         }
                     }
@@ -128,6 +150,7 @@ fun ProfileRow(
                         meta,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 11.sp,
+                        lineHeight = 14.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )

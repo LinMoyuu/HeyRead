@@ -10,13 +10,22 @@ data class MediaImage(
     val animationUrl: String? = null,
 ) {
     val exportUrl: String?
-        get() = MediaUrlPolicy.originalOrPreview(previewUrl, originalUrl)
+        get() = MediaUrlPolicy.originalForExport(previewUrl, originalUrl)
 
     val hasHigherResolutionSource: Boolean
         get() = exportUrl != null && exportUrl != previewUrl
 }
 
 object MediaUrlPolicy {
+    fun originalForExport(previewUrl: String, explicitOriginalUrl: String? = null): String? {
+        if (!explicitOriginalUrl.isNullOrBlank()) return originalForExport(explicitOriginalUrl)
+        val preview = previewUrl.toHttpUrlOrNull()?.takeIf { it.isHttps } ?: return null
+        val candidate = originalOrPreview(previewUrl) ?: return null
+        // Do not export a detectable thumbnail if the original cannot safely be derived.
+        val hasTransform = preview.encodedQuery.orEmpty().split('&').any(::isKnownTransform)
+        return candidate.takeUnless { it == preview.toString() && hasTransform }
+    }
+
     fun originalOrPreview(previewUrl: String, explicitOriginalUrl: String? = null): String? {
         val preview = previewUrl.toHttpUrlOrNull()?.takeIf { it.isHttps } ?: return null
         val explicit = explicitOriginalUrl?.toHttpUrlOrNull()?.takeIf { it.isHttps }

@@ -17,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
+import cn.heyread.app.data.media.normalizedAvatarUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -146,10 +147,12 @@ class AccountRepository(
           firstValue(result, "nickname", "username").ifBlank {
             firstValue(account, "nickname", "username")
           },
-        avatarUrl =
-          firstValue(result, "avatar", "avatar_url").ifBlank {
-            firstValue(account, "avatar", "avatar_url")
-          },
+        avatarUrl = sequenceOf(result, account)
+          .flatMap { value ->
+            sequenceOf("avatar", "avatar_url", "avartar", "head_img").map(value::optString)
+          }
+          .firstNotNullOfOrNull(::normalizedAvatarUrl)
+          .orEmpty(),
       )
     )
   }

@@ -13,8 +13,11 @@ import cn.heyread.app.data.account.QrChallenge
 import cn.heyread.app.data.account.QrPollResult
 import cn.heyread.app.data.account.RemoteComment
 import cn.heyread.app.data.account.SessionStore
+import cn.heyread.app.data.media.normalizedAvatarUrl
+import cn.heyread.app.data.remote.DestinationRepository
 import cn.heyread.app.data.model.Source
 import cn.heyread.app.data.model.Story
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -79,6 +82,7 @@ class AccountViewModel @Inject constructor(
         application: Application,
         repository: AccountRepository = AccountRepository(),
     ) : this(repository, SessionStore(application))
+    private val avatarRepository by lazy { DestinationRepository() }
     private val mutableState = MutableStateFlow(AccountUiState())
     val state = mutableState.asStateFlow()
     private var challengeJob: Job? = null
@@ -109,6 +113,21 @@ class AccountViewModel @Inject constructor(
             }
             if (session != null) repository.restoreSession(session.cookieHeader, session.userId)
             mutableState.value = mutableState.value.copy(session = session, loadingSession = false)
+        }
+    }
+
+    internal suspend fun loadMissingOwnAvatar() {
+        val session = state.value.session ?: return
+        if (session.userId.isBlank() || normalizedAvatarUrl(session.avatarUrl) != null) return
+        val avatar = try {
+            avatarRepository.loadUserAvatar(session.userId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        } ?: return
+        mutableState.update {
+            if (it.session === session) it.copy(session = session.copy(avatarUrl = avatar)) else it
         }
     }
 
@@ -273,7 +292,10 @@ class AccountViewModel @Inject constructor(
         )
             return
         val token = commentGenerations[key] ?: 0L
-        mutableState.value = snapshot.copy(articleLoading = snapshot.articleLoading + key)
+        mutableState.value = snapshot.copy(
+            articleLoading = snapshot.articleLoading + key,
+            articleErrors = snapshot.articleErrors - key,
+        )
         val job = launchPrivate {
             try {
                 val page = repository.loadCommentsPage(story, article.page + 1)
@@ -287,6 +309,7 @@ class AccountViewModel @Inject constructor(
                         comments = (article.comments + page.comments).distinctBy(RemoteComment::id),
                         page = article.page + 1,
                         hasMoreComments = page.hasMore,
+                        commentsError = null,
                     )
                 mutableState.value =
                     mutableState.value.copy(

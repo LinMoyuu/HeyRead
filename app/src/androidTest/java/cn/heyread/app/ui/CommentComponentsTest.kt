@@ -19,8 +19,11 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -43,7 +46,7 @@ import cn.heyread.app.data.model.ArticleBlock
 import cn.heyread.app.data.model.AuthorProfile
 import cn.heyread.app.ui.components.CommentThreadCard
 import cn.heyread.app.ui.components.MediaImageThumbnail
-import cn.heyread.app.ui.components.MediaPreviewDialog
+import cn.heyread.app.ui.components.MediaPreviewOverlay
 import cn.heyread.app.ui.components.ProfileRow
 import cn.heyread.app.ui.components.RichText
 import cn.heyread.app.ui.screens.ArticleBlockContent
@@ -68,6 +71,25 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class CommentComponentsTest {
     @org.junit.Rule @JvmField val compose = createComposeRule()
+
+    @Test
+    fun avatarAndNameShareTopEdgeAndLevelFitsTheNameLine() {
+        compose.setContent {
+            HeyReadTheme("light") {
+                Column {
+                    ProfileRow(AuthorProfile("测试作者", level = "Lv.7"), "", noImages = true)
+                    ProfileRow(AuthorProfile("测试评论", level = "Lv.5"), "", noImages = true, compact = true)
+                }
+            }
+        }
+        for (i in 0..1) {
+            val avatar = compose.onAllNodesWithTag("profile-avatar", useUnmergedTree = true)[i].getBoundsInRoot()
+            val name = compose.onAllNodesWithTag("profile-name", useUnmergedTree = true)[i].getBoundsInRoot()
+            val level = compose.onAllNodesWithTag("profile-level", useUnmergedTree = true)[i].getBoundsInRoot()
+            assertEquals(avatar.top.value, name.top.value, 1f)
+            assertTrue(level.bottom - level.top <= name.bottom - name.top)
+        }
+    }
 
     @Test
     fun productionArticleParserAndRendererShowEachInlineAndUniqueAttachmentOnce() {
@@ -345,7 +367,7 @@ class CommentComponentsTest {
                             )
                         }
                         activeImage.value?.let { image ->
-                            MediaPreviewDialog(image, onDismiss = { activeImage.value = null })
+                            MediaPreviewOverlay(image, onDismiss = { activeImage.value = null })
                         }
                     }
                 }
@@ -399,12 +421,12 @@ class CommentComponentsTest {
         File(context.cacheDir, "heyread-v16-synthetic.png").outputStream().use {
             syntheticScreenshot.compress(Bitmap.CompressFormat.PNG, 100, it)
         }
-        compose.onNodeWithTag("media-close").performClick()
+        compose.onNodeWithTag("media-preview").performSemanticsAction(SemanticsActions.Dismiss)
         compose.onNodeWithTag("article-image-synthetic").performClick()
         compose.onNodeWithTag("media-preview").assertIsDisplayed()
         compose.onNodeWithTag("media-original-toggle").performClick()
         compose.waitUntil(5_000) { requestedUrls.contains(originalUrl) }
-        compose.onNodeWithTag("media-close").performClick()
+        compose.onNodeWithTag("media-preview").performSemanticsAction(SemanticsActions.Dismiss)
         compose.runOnIdle { assertEquals(2, replyTargets.size) }
     }
 

@@ -7,3 +7,6 @@ import androidx.compose.runtime.staticCompositionLocalOf
 val LocalPaneContentActive = compositionLocalOf { true }
 
 val LocalPaneResizeEpoch = staticCompositionLocalOf { 0 }
+
+/** True while the outer pane width is animating between its settled sizes. */
+internal val LocalPaneWidthAnimating = compositionLocalOf { false }

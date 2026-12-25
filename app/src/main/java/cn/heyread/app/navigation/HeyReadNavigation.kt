@@ -8,12 +8,13 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
@@ -34,13 +35,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavGraphBuilder
@@ -182,14 +181,22 @@ fun HeyReadNavigation(vm: AppViewModel) {
     }
   val settingsScrollStates = remember { mutableMapOf<String, ScrollState>() }
   var currentSplit by remember { mutableStateOf(false) }
+  var rightPaneArticles by remember { mutableStateOf(false) }
   var leftPaneFraction by rememberSaveable { mutableFloatStateOf(SPLIT_PANE_DEFAULT_LEFT_FRACTION) }
+  var dividerResetCount by remember { mutableIntStateOf(0) }
+  LaunchedEffect(dividerResetCount) {
+    if (dividerResetCount > 0) contentBlockingSnackbar.showSnackbar("已恢复默认左右栏宽度。")
+  }
   var paneResizeEpoch by rememberSaveable { mutableIntStateOf(0) }
   var resizingPanes by remember { mutableStateOf(false) }
-  var selectedStoryIdentity by rememberSaveable { mutableStateOf("") }
+  fun resetDivider() {
+    leftPaneFraction = SPLIT_PANE_DEFAULT_LEFT_FRACTION
+    dividerResetCount++
+    paneResizeEpoch++
+  }
   var pendingFontPickerEntryId by rememberSaveable { mutableStateOf<String?>(null) }
   var fontImportOwnerEntryId by rememberSaveable { mutableStateOf<String?>(null) }
   var fontImportObservedBusy by rememberSaveable { mutableStateOf(false) }
-  val isDark = ui.theme == "dark" || (ui.theme == "system" && isSystemInDarkTheme())
   val motionEnabled = rememberMotionEnabled(ui.motionEnabled)
   val sharedCoverCoordinator = if (motionEnabled) remember { SharedCoverCoordinator() } else null
   val pageTransitionRecords =
@@ -204,7 +211,7 @@ fun HeyReadNavigation(vm: AppViewModel) {
       enabled = ui.scrollChromeEnabled,
       scope = ui.scrollChromeScope,
       motionEnabled = motionEnabled,
-      sessionKey = Triple(activeBackStackEntry?.id, paneResizeEpoch, account.revision),
+      sessionKey = activeBackStackEntry?.id to account.revision,
     )
   val activeDetailBackStackEntry by detailNav.currentBackStackEntryAsState()
   LaunchedEffect(
@@ -237,6 +244,22 @@ fun HeyReadNavigation(vm: AppViewModel) {
   }
   val detailRouteName = activeDetailBackStackEntry?.destination?.route
   val detailPaneOpen = detailRouteName != null && detailRouteName != "detail-empty"
+  val selectedStoryIdentity by remember {
+    derivedStateOf {
+      activeDetailBackStackEntry?.let { entry ->
+        val args = entry.arguments
+        if (isArticleDetailRoute(entry.destination.route)) {
+          val source = args?.getString("source")
+          val id = args?.getString("id")
+          if (source.isNullOrBlank() || id.isNullOrBlank()) null else "$source:$id"
+        } else if (entry.destination.route == DESTINATION_ROUTE &&
+          args?.getBoolean("fromArticle") == true
+        ) {
+          args.getString("sourceStory")
+        } else null
+      }
+    }
+  }
   LaunchedEffect(sharedCoverCoordinator, activeBackStackEntry?.id, activeDetailBackStackEntry?.id) {
     sharedCoverCoordinator?.setCurrentEntries(
       setOfNotNull(
@@ -274,21 +297,20 @@ fun HeyReadNavigation(vm: AppViewModel) {
     val currentlyShowingSame =
       current?.destination?.route == "detail/{source}/{id}?origin={origin}" && sameStory
     if (currentlyShowingSame) return
-    selectedStoryIdentity = "${story.source}:${story.id}"
     vm.opened(story)
+    if (rightPaneArticles) sharedCoverCoordinator?.cancel()
     if (sameStory) {
       detailNav.popBackStack("detail/{source}/{id}?origin={origin}", inclusive = false)
       return
     }
-    beginStoryCoverTransition(sharedCoverCoordinator, story, sourceEntryId, ui.noImages)
+    if (!rightPaneArticles) beginStoryCoverTransition(sharedCoverCoordinator, story, sourceEntryId, ui.noImages)
     detailNav.navigate(detailRoute(story, sourceEntryId)) {
       if (!sourceIsDetailPane) popUpTo("detail-empty") { inclusive = false }
     }
-    sharedCoverCoordinator?.bindExpectedTarget(detailNav.currentBackStackEntry?.id)
+    if (!rightPaneArticles) sharedCoverCoordinator?.bindExpectedTarget(detailNav.currentBackStackEntry?.id)
   }
   fun navigateRootTab(target: String) {
     sharedCoverCoordinator?.cancel()
-    selectedStoryIdentity = ""
     detailNav.popBackStack("detail-empty", inclusive = false)
     nav.navigate(target) {
       popUpTo("discover") { saveState = true }
@@ -298,7 +320,6 @@ fun HeyReadNavigation(vm: AppViewModel) {
   }
   fun openAccountFavorites() {
     sharedCoverCoordinator?.cancel()
-    selectedStoryIdentity = ""
     detailNav.popBackStack("detail-empty", inclusive = false)
     nav.navigate("saved") { launchSingleTop = true }
   }
@@ -307,7 +328,6 @@ fun HeyReadNavigation(vm: AppViewModel) {
     val session = currentAccount.session ?: return
     if (currentAccount.loadingSession || session.userId.isBlank()) return
     sharedCoverCoordinator?.cancel()
-    selectedStoryIdentity = ""
     detailNav.popBackStack("detail-empty", inclusive = false)
     openUser(
       nav,
@@ -319,26 +339,16 @@ fun HeyReadNavigation(vm: AppViewModel) {
     )
   }
   fun openSettingsCategory(category: SettingsCategory) {
-    val current = activeDetailBackStackEntry
+    val current = detailNav.currentBackStackEntry
     if (
       current?.destination?.route == "settings/{category}" &&
         current.arguments?.getString("category") == category.name
     )
       return
     sharedCoverCoordinator?.cancel()
-    selectedStoryIdentity = ""
     detailNav.navigate("settings/${category.name}") {
       popUpTo("detail-empty") { inclusive = false }
       launchSingleTop = true
-    }
-  }
-  val view = LocalView.current
-  SideEffect {
-    (context as? Activity)?.window?.let { window ->
-      WindowCompat.getInsetsController(window, view).apply {
-        isAppearanceLightStatusBars = !isDark
-        isAppearanceLightNavigationBars = !isDark
-      }
     }
   }
   fun NavGraphBuilder.registerContentRoutes(hostNav: NavHostController) {
@@ -456,13 +466,22 @@ fun HeyReadNavigation(vm: AppViewModel) {
       }
     }
     composable(
-      "destination/{type}/{id}/{name}/{icon}",
+      DESTINATION_ROUTE,
       arguments =
         listOf(
           navArgument("type") { type = NavType.StringType },
           navArgument("id") { type = NavType.StringType },
           navArgument("name") { type = NavType.StringType },
           navArgument("icon") { type = NavType.StringType },
+          navArgument("sourceStory") {
+            type = NavType.StringType
+            nullable = true
+            defaultValue = null
+          },
+          navArgument("fromArticle") {
+            type = NavType.BoolType
+            defaultValue = false
+          },
         ),
     ) { entry ->
       val isCurrentPage =
@@ -484,6 +503,8 @@ fun HeyReadNavigation(vm: AppViewModel) {
         this@composable,
         entry.id,
         entry.id,
+        slidePage = hostIsRoot || entry.arguments?.getBoolean("fromArticle") != true ||
+          !LocalArticleSplitHost.current,
         route = entry.destination.route,
         currentRoute = nav.currentBackStackEntryAsState().value?.destination?.route,
         previousRoute = nav.previousBackStackEntry?.destination?.route,
@@ -596,11 +617,19 @@ fun HeyReadNavigation(vm: AppViewModel) {
             enabled = !ui.noImages,
           )
         }
+      val rightPaneArticle = nav === detailNav && LocalArticleSplitHost.current
       val onDetailBack: () -> Unit =
-        remember(nav, sharedCoverCoordinator, detailCoverIdentity, originEntryId, entry.id) {
+        remember(nav, sharedCoverCoordinator, detailCoverIdentity, originEntryId, entry.id, rightPaneArticle) {
           {
-            val expanding = currentSplit && nav.previousBackStackEntry?.destination?.route == "detail-empty"
-            sharedCoverCoordinator?.beginReturn(detailCoverIdentity, originEntryId, entry.id, expanding)
+            val leavingDetailHost = nav === detailNav &&
+              nav.previousBackStackEntry?.destination?.route == "detail-empty"
+            val destination = if (leavingDetailHost) rootNav.currentBackStackEntry
+              else nav.previousBackStackEntry
+            if (rightPaneArticle || isWaterfallFeedRoute(destination?.destination?.route)) {
+              sharedCoverCoordinator?.cancel()
+            } else {
+              sharedCoverCoordinator?.beginReturn(detailCoverIdentity, originEntryId, entry.id)
+            }
             nav.popBackStack()
             Unit
           }
@@ -722,7 +751,10 @@ fun HeyReadNavigation(vm: AppViewModel) {
             onOpenUrl = { url ->
               context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
             },
-            onOpenProfile = { profile -> openUser(nav, profile) },
+            onOpenProfile = { profile ->
+              sharedCoverCoordinator?.cancel()
+              openUser(nav, profile, fromArticle = true, sourceStoryIdentity = key)
+            },
             onOpenSection = { label ->
               nav.openDestination(
                 DestinationTarget(DestinationType.SECTION, label.id, label.name, label.imageUrl)
@@ -733,9 +765,42 @@ fun HeyReadNavigation(vm: AppViewModel) {
             },
             isCurrentPage = isCurrentPage,
             publicAttemptedForEntry = publicAttemptedForEntry,
+            wideImagePage = LocalWideArticlePage.current &&
+              !LocalPhotoCards.current &&
+              ui.homeLayout == cn.heyread.app.data.model.HomeLayout.C,
+            swipeAuthorContent = { profile, onBackToComments, authorActive, authorInputEnabled ->
+              val target = DestinationTarget(
+                DestinationType.USER, profile.userId.orEmpty(), profile.name, profile.avatarUrl,
+              )
+              val authorVm: DestinationViewModel =
+                hiltViewModel(viewModelStoreOwner = entry, key = "article-author:${target.id}")
+              androidx.compose.runtime.CompositionLocalProvider(
+                LocalSharedCoverIsDetail provides false,
+                LocalSharedCoverOriginId provides entry.id,
+              ) {
+                DestinationScreen(
+                  target = target,
+                  viewModel = authorVm,
+                  ui = ui,
+                  onBack = onBackToComments,
+                  onOpenStory = { opened -> openStoryInDetailPane(opened, entry.id, hostNav !== rootNav) },
+                  onOpenSection = { label ->
+                    nav.openDestination(
+                      DestinationTarget(DestinationType.SECTION, label.id, label.name, label.imageUrl)
+                    )
+                  },
+                  onContentBlockingAction = vm::onContentBlockingAction,
+                  isCurrentPage = authorActive,
+                  inputEnabled = authorInputEnabled,
+                  animateFeedEntrance = false,
+                )
+              }
+            },
           )
         }
-      else ErrorPage("文章暂不可用", onDetailBack, isCurrentPage)
+      else Box(Modifier.fillMaxSize().padding(LocalPageSystemInsets.current)) {
+        ErrorPage("文章暂不可用", onDetailBack, isCurrentPage)
+      }
     }
   }
   HeyReadTheme(
@@ -788,22 +853,31 @@ fun HeyReadNavigation(vm: AppViewModel) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
           val tablet = maxWidth > maxHeight && maxHeight >= 600.dp
           val rail = tablet && rootRoute in listOf("discover", "games", "dynamic", "mine")
-          val edgeToEdgeFeed = tablet && rootRoute in listOf("discover", "games", "dynamic")
-          val panePadding = if (edgeToEdgeFeed) PaddingValues(
+          val panePadding = PaddingValues(
             start = padding.calculateStartPadding(LocalLayoutDirection.current),
             end = padding.calculateEndPadding(LocalLayoutDirection.current),
-          ) else padding
-          val feedInsets = if (edgeToEdgeFeed) padding else PaddingValues()
-          val detailInsets = PaddingValues(
-            top = feedInsets.calculateTopPadding(), bottom = feedInsets.calculateBottomPadding(),
+          )
+          val systemInsets = PaddingValues(
+            top = padding.calculateTopPadding(),
+            bottom = padding.calculateBottomPadding(),
           )
           val waterfall = tablet && ui.tabletLayout == cn.heyread.app.data.model.TabletLayout.WATERFALL
           val splitEnabled = tablet &&
             ArticleOpenMode.resolve(ui.articleOpenMode, ui.tabletLayout) == ArticleOpenMode.RIGHT
-          val splitArticle = splitEnabled && detailRouteName?.startsWith("detail/") == true
+          val settingsSplitEnabled = tablet && rootRoute == "mine"
+          fun usesSidePane(entry: androidx.navigation.NavBackStackEntry?): Boolean =
+            when (val route = entry?.destination?.route) {
+              "settings/{category}" -> settingsSplitEnabled
+              DESTINATION_ROUTE -> splitEnabled && entry.arguments?.getBoolean("fromArticle") == true
+              else -> splitEnabled && isArticleDetailRoute(route)
+            }
+          val useSplitPane = if (detailPaneOpen) usesSidePane(activeDetailBackStackEntry)
+            else splitEnabled || settingsSplitEnabled
           SideEffect {
-            if (currentSplit != splitArticle) {
-              currentSplit = splitArticle
+            rightPaneArticles = splitEnabled
+            val dualPane = useSplitPane && detailPaneOpen
+            if (currentSplit != dualPane) {
+              currentSplit = dualPane
               paneResizeEpoch++
             }
           }
@@ -818,14 +892,18 @@ fun HeyReadNavigation(vm: AppViewModel) {
           }
           CompositionLocalProvider(LocalWaterfall provides waterfall, LocalPhotoCards provides photoCards) {
             AdaptiveSplitPane(
-              splitArticle = splitEnabled && (!detailPaneOpen || splitArticle),
+              splitArticle = useSplitPane,
               onFullWidthPlaced = { sharedCoverCoordinator?.onFullWidthPlaced() },
-              modifier = Modifier.fillMaxSize().padding(panePadding).consumeWindowInsets(padding).padding(start = if (rail) 80.dp else 0.dp),
+              modifier = Modifier.fillMaxSize().padding(panePadding).consumeWindowInsets(padding),
+              rootRailWidth = if (rail) 80.dp else 0.dp,
+              keepRootStationary = tablet,
               savedLeftFraction = leftPaneFraction,
+              dividerResetCount = dividerResetCount,
               paneOpen = detailPaneOpen,
               scrollChrome = scrollChrome,
               bottomBarVisible = !rail && rootRoute in listOf("discover", "games", "dynamic", "mine"),
               motionEnabled = motionEnabled,
+              bottomBarInset = systemInsets.calculateBottomPadding(),
               onFractionChanged = { leftPaneFraction = it },
               onResizeStarted = {
                 if (!resizingPanes) paneResizeEpoch++
@@ -841,7 +919,10 @@ fun HeyReadNavigation(vm: AppViewModel) {
               mainContent = { paneModifier, paneVisible ->
                 CompositionLocalProvider(
                   LocalPaneContentActive provides paneVisible,
-                  cn.heyread.app.ui.screens.LocalFeedInsets provides feedInsets,
+                  LocalPageSystemInsets provides PaddingValues(
+                    top = systemInsets.calculateTopPadding(),
+                    bottom = if (LocalBottomBarReservesInsets.current) 0.dp else systemInsets.calculateBottomPadding(),
+                  ),
                   cn.heyread.app.ui.screens.LocalFeedDividerDragging provides resizingPanes,
                 ) {
                   Box(
@@ -850,7 +931,7 @@ fun HeyReadNavigation(vm: AppViewModel) {
                     NavHost(
                       nav,
                       "discover",
-                      Modifier.fillMaxSize(),
+                      Modifier.fillMaxSize().padding(start = if (rail) 80.dp else 0.dp),
                       enterTransition = { pageEnter(motionEnabled, isRtl, pageTransitionRecords) },
                       exitTransition = { pageExit(motionEnabled, isRtl, pageTransitionRecords) },
                       popEnterTransition = {
@@ -1037,6 +1118,7 @@ fun HeyReadNavigation(vm: AppViewModel) {
                             onOpenOwnProfile = ::openAccountOwnProfile,
                             onAccountHistory = { nav.navigate("account-history") },
                             onOpenSettingsCategory = ::openSettingsCategory,
+                            onResetDivider = ::resetDivider,
                             selectedSettingsCategory =
                               if (
                                 activeDetailBackStackEntry?.destination?.route ==
@@ -1055,6 +1137,20 @@ fun HeyReadNavigation(vm: AppViewModel) {
                       }
                       registerContentRoutes(nav)
                     }
+                    if (rail) {
+                      androidx.compose.material3.NavigationRail(modifier = Modifier.padding(top = systemInsets.calculateTopPadding(), bottom = systemInsets.calculateBottomPadding()).width(80.dp).testTag("heyread-rail"), containerColor = androidx.compose.ui.graphics.Color.Transparent, windowInsets = WindowInsets(0, 0, 0, 0)) {
+                        Spacer(Modifier.weight(1f))
+                        rootTabs.forEach { (target, label, icon) ->
+                          androidx.compose.material3.NavigationRailItem(
+                            selected = rootRoute == target,
+                            onClick = { if (target != rootRoute) navigateRootTab(target) },
+                            icon = { Icon(icon, null) }, label = { Text(label) },
+                            modifier = Modifier.testTag("root-tab-$target"),
+                          )
+                        }
+                        Spacer(Modifier.weight(1f))
+                      }
+                    }
                   }
                 }
               },
@@ -1062,6 +1158,8 @@ fun HeyReadNavigation(vm: AppViewModel) {
                 CompositionLocalProvider(
                   LocalPaneContentActive provides paneVisible,
                   LocalArticleSplitHost provides splitEnabled,
+                  LocalWideArticlePage provides (tablet && !splitEnabled),
+                  LocalPageSystemInsets provides systemInsets,
                 ) {
                   Box(
                     paneModifier.then(if (paneVisible) Modifier else Modifier.clearAndSetSemantics {})
@@ -1069,14 +1167,23 @@ fun HeyReadNavigation(vm: AppViewModel) {
                     NavHost(
                       detailNav,
                       "detail-empty",
-                      Modifier.fillMaxSize().padding(detailInsets),
-                      enterTransition = { pageEnter(motionEnabled, isRtl, pageTransitionRecords) },
+                      // The moving pane owns its system bar area from the first animation frame.
+                      Modifier.fillMaxSize(),
+                      enterTransition = {
+                        if (usesSidePane(targetState) && initialState.destination.route == "detail-empty")
+                          EnterTransition.None
+                        else pageEnter(motionEnabled, isRtl, pageTransitionRecords)
+                      },
                       exitTransition = { pageExit(motionEnabled, isRtl, pageTransitionRecords) },
                       popEnterTransition = {
                         pagePopEnter(motionEnabled, isRtl, pageTransitionRecords)
                       },
                       popExitTransition = {
-                        pagePopExit(motionEnabled, isRtl, pageTransitionRecords)
+                        // Retain the outgoing article until the pane is outside the viewport.
+                        // A normal child fade exposes an empty surface during the slide.
+                        if (motionEnabled && usesSidePane(initialState) && targetState.destination.route == "detail-empty")
+                          fadeOut(animationSpec = tween(durationMillis = 1, delayMillis = SPLIT_MOTION_MS))
+                        else pagePopExit(motionEnabled, isRtl, pageTransitionRecords)
                       },
                       sizeTransform = { null },
                     ) {
@@ -1116,12 +1223,13 @@ fun HeyReadNavigation(vm: AppViewModel) {
                         }
                         BackHandler(enabled = isCurrentPage, onBack = onBack)
                         if (category == null) {
-                          ErrorPage("设置分类不存在", onBack, isCurrentPage)
+                          Box(Modifier.fillMaxSize().padding(systemInsets)) { ErrorPage("设置分类不存在", onBack, isCurrentPage) }
                         } else {
                           SharedMotionPage(
                             this@composable,
                             entry.id,
                             entry.id,
+                            slidePage = !settingsSplitEnabled,
                             route = entry.destination.route,
                             currentRoute = currentEntry?.destination?.route,
                             previousRoute = detailNav.previousBackStackEntry?.destination?.route,
@@ -1204,6 +1312,8 @@ fun HeyReadNavigation(vm: AppViewModel) {
                                   fontPickerPending = pendingFontPickerEntryId == entry.id,
                                   isCurrentPage = isCurrentPage,
                                   scrollState = scrollState,
+                                  onResetSettings = vm::resetSettings,
+                                  onResetDivider = ::resetDivider,
                                 )
                               }
                             }
@@ -1218,26 +1328,12 @@ fun HeyReadNavigation(vm: AppViewModel) {
               bottomBar = { _ ->
                 val route = nav.currentBackStackEntryAsState().value?.destination?.route
                 if (!rail && route in listOf("discover", "games", "dynamic", "mine")) {
-                  HeyReadBottomBar(route.orEmpty(), motionEnabled) { target ->
+                  HeyReadBottomBar(route.orEmpty(), motionEnabled, systemInsets.calculateBottomPadding()) { target ->
                     if (target != route) navigateRootTab(target)
                   }
                 }
               },
             )
-          }
-          if (rail) {
-            androidx.compose.material3.NavigationRail(modifier = Modifier.padding(padding).width(80.dp).testTag("heyread-rail"), containerColor = androidx.compose.ui.graphics.Color.Transparent, windowInsets = WindowInsets(0, 0, 0, 0)) {
-              Spacer(Modifier.weight(1f))
-              rootTabs.forEach { (target, label, icon) ->
-                androidx.compose.material3.NavigationRailItem(
-                  selected = rootRoute == target,
-                  onClick = { if (target != rootRoute) navigateRootTab(target) },
-                  icon = { Icon(icon, null) }, label = { Text(label) },
-                  modifier = Modifier.testTag("root-tab-$target"),
-                )
-              }
-              Spacer(Modifier.weight(1f))
-            }
           }
           sharedCoverCoordinator?.let { SharedCoverOverlayHost(it) }
         }
@@ -1245,6 +1341,8 @@ fun HeyReadNavigation(vm: AppViewModel) {
     }
   }
 }
+
+private val LocalWideArticlePage = androidx.compose.runtime.compositionLocalOf { false }
 
 private val LocalArticleSplitHost = androidx.compose.runtime.compositionLocalOf { false }
 
@@ -1259,13 +1357,18 @@ private val rootTabs =
     )
 
 @Composable
-internal fun HeyReadBottomBar(route: String, motionEnabled: Boolean, onNavigate: (String) -> Unit) {
+internal fun HeyReadBottomBar(
+  route: String,
+  motionEnabled: Boolean,
+  bottomInset: androidx.compose.ui.unit.Dp = 0.dp,
+  onNavigate: (String) -> Unit,
+) {
   val tabs = rootTabs
   Surface(
     modifier = Modifier.fillMaxWidth().testTag("heyread-bottom-tabs"),
     color = MaterialTheme.colorScheme.surface,
   ) {
-    Column(Modifier.fillMaxWidth()) {
+    Column(Modifier.fillMaxWidth().padding(bottom = bottomInset)) {
       HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
       Row(Modifier.fillMaxWidth().height(80.dp)) {
         tabs.forEach { (routeName, label, icon) ->
@@ -1315,6 +1418,8 @@ internal fun HeyReadBottomBar(route: String, motionEnabled: Boolean, onNavigate:
   }
 }
 
+private val LocalPageSystemInsets = androidx.compose.runtime.compositionLocalOf { PaddingValues() }
+
 @Composable
 internal fun SharedMotionPage(
   visibilityScope: androidx.compose.animation.AnimatedVisibilityScope,
@@ -1331,6 +1436,8 @@ internal fun SharedMotionPage(
   content: @Composable () -> Unit,
 ) {
   val transitionRecord = LocalPageTransitionRecords.current[entryId]
+  val insets = LocalPageSystemInsets.current
+  val feed = isWaterfallFeedRoute(route)
   CompositionLocalProvider(
     LocalSharedCoverEntryId provides entryId,
     LocalSharedCoverOriginId provides originId,
@@ -1348,7 +1455,16 @@ internal fun SharedMotionPage(
         isRtl = isRtl,
         transitionRecord = transitionRecord,
       ) {
-        content()
+        Box(
+          Modifier.fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .then(if (feed) Modifier else Modifier.padding(insets)),
+        ) {
+          CompositionLocalProvider(
+            cn.heyread.app.ui.screens.LocalFeedInsets provides if (feed) insets else PaddingValues(),
+            content = content,
+          )
+        }
       }
     },
   )
@@ -1437,7 +1553,14 @@ internal fun searchRoute(scope: SearchScope, query: String? = null): String {
   return "search?scopeType=${scope.type.name}&scopeId=${enc(scope.id)}&scopeName=${enc(scope.name)}&query=${enc(query.orEmpty())}"
 }
 
-internal fun destinationRoute(target: DestinationTarget): String? {
+private fun isArticleDetailRoute(route: String?): Boolean = route?.startsWith("detail/") == true
+
+private fun isWaterfallFeedRoute(route: String?): Boolean =
+  route == "discover" || route == "games" || route == "dynamic"
+
+private const val DESTINATION_ROUTE = "destination/{type}/{id}/{name}/{icon}?fromArticle={fromArticle}&sourceStory={sourceStory}"
+
+internal fun destinationRoute(target: DestinationTarget, fromArticle: Boolean = false): String? {
   if (target.id.isBlank()) return null
   val fallbackName =
     when (target.type) {
@@ -1445,12 +1568,24 @@ internal fun destinationRoute(target: DestinationTarget): String? {
       DestinationType.HASHTAG -> "话题"
       DestinationType.USER -> "用户主页"
     }
-  return "destination/${target.type.name}/${enc(target.id)}/${enc(target.name.ifBlank { fallbackName })}/${enc(target.iconUrl.orEmpty().ifBlank { "-" })}"
+  val base = "destination/${target.type.name}/${enc(target.id)}/${enc(target.name.ifBlank { fallbackName })}/${enc(target.iconUrl.orEmpty().ifBlank { "-" })}"
+  return if (fromArticle && target.type == DestinationType.USER) "$base?fromArticle=true" else base
 }
 
-private fun openUser(nav: NavHostController, profile: AuthorProfile) {
+private fun openUser(
+  nav: NavHostController,
+  profile: AuthorProfile,
+  fromArticle: Boolean = false,
+  sourceStoryIdentity: String? = null,
+) {
   val id = profile.userId?.takeIf(String::isNotBlank) ?: return
-  nav.openDestination(DestinationTarget(DestinationType.USER, id, profile.name, profile.avatarUrl))
+  destinationRoute(DestinationTarget(DestinationType.USER, id, profile.name, profile.avatarUrl), fromArticle)
+    ?.let { route ->
+      val source = sourceStoryIdentity?.takeIf { fromArticle }
+      nav.navigate(if (source == null) route else "$route&sourceStory=${enc(source)}") {
+        launchSingleTop = true
+      }
+    }
 }
 
 fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")

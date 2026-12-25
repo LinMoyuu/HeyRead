@@ -3,7 +3,6 @@ package cn.heyread.app.ui.screens
 import androidx.compose.foundation.lazy.staggeredgrid.*
 import cn.heyread.app.navigation.LocalPhotoCards
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.DragInteraction
@@ -233,6 +232,9 @@ fun DynamicFeedScreen(
       if (state.mode != DynamicFeedMode.FOLLOWING) recommendationGate
       else if (state.selectedAuthor != null) authorGate ?: followingGate else followingGate
     val currentActiveGate by rememberUpdatedState(activeGate)
+    val openFeedStory = rememberWaterfallStoryFocus(
+      listState, selectedStoryIdentity, isCurrentPage, onOpenStory,
+    )
     val updateActiveGate: (HomeLayoutPaginationGate.() -> HomeLayoutPaginationGate) -> Unit =
       { change ->
         if (state.mode != DynamicFeedMode.FOLLOWING)
@@ -499,7 +501,7 @@ fun DynamicFeedScreen(
                   if (state.selectedAuthor == null) viewModel.loadMoreFollowing()
                   else viewModel.loadMoreSelectedAuthor()
                 },
-                onOpenStory = onOpenStory,
+                onOpenStory = openFeedStory,
                 selectedStoryIdentity = selectedStoryIdentity,
                 authorSelected = state.selectedAuthor != null,
                 authorContent = state.selectedAuthorContent,
@@ -563,7 +565,7 @@ fun DynamicFeedScreen(
               scrollChrome?.show()
               viewModel.refresh(displayWidth)
             },
-            onOpenStory = onOpenStory,
+            onOpenStory = openFeedStory,
             selectedStoryIdentity = selectedStoryIdentity,
             blocking = recommendationBlocking,
             onManualLoadMore = { updateActiveGate { userScrolled() } },
@@ -943,11 +945,6 @@ private fun FollowedUserChip(
       Box(
         Modifier.align(Alignment.Center)
           .size(48.dp)
-          .then(
-            if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, CircleShape)
-            else Modifier
-          )
-          .padding(if (selected) 2.dp else 0.dp)
           .clip(CircleShape)
           .background(MaterialTheme.colorScheme.secondaryContainer),
         contentAlignment = Alignment.Center,
@@ -976,6 +973,8 @@ private fun FollowedUserChip(
     Text(
       name,
       Modifier.widthIn(max = 72.dp),
+      color = if (selected) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Unspecified,
+      fontWeight = if (selected) FontWeight.Bold else null,
       maxLines = 1,
       overflow = TextOverflow.Ellipsis,
       style = MaterialTheme.typography.labelSmall,

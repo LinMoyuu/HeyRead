@@ -18,6 +18,7 @@ import androidx.compose.material3.LocalTextStyle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import cn.heyread.app.ui.components.MediaPreviewHost
 import cn.heyread.app.ui.motion.LocalMotionEnabled
 
 internal val accentOptions = listOf("classic", "blue", "green", "purple", "wallpaper")
@@ -396,8 +397,9 @@ fun HeyReadTheme(
         CompositionLocalProvider(
             LocalMotionEnabled provides motionEnabled,
             LocalTextStyle provides LocalTextStyle.current.copy(fontFamily = globalFontFamily),
-            content = content,
-        )
+        ) {
+            MediaPreviewHost(dark, content)
+        }
     }
 }
 

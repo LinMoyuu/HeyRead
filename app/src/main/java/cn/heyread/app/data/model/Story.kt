@@ -28,7 +28,10 @@ data class Story(
     val detailBlocks: List<ArticleBlock>? = null,
     /** Short-lived video metadata from the public feed; never serialized to history. */
     val feedVideo: ArticleBlock.Video? = null,
+    val coverSize: StoryCoverSize? = null,
 )
+
+data class StoryCoverSize(val width: Int, val height: Int)
 
 data class AuthorProfile(
     val name: String,

@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -283,7 +282,6 @@ fun ContentBlockingSettings(
     }
     ui.contentBlockingMessage?.let { Text(it, Modifier.testTag("content-blocking-message")) }
 
-    HorizontalDivider()
     Row(
       Modifier.fillMaxWidth(),
       verticalAlignment = Alignment.CenterVertically,
@@ -460,7 +458,6 @@ private fun RuleRow(
         Text("删除")
       }
     }
-    HorizontalDivider()
   }
 }
 

@@ -2,6 +2,7 @@ package cn.heyread.app.navigation
 
 import kotlin.math.roundToInt
 
+internal const val SPLIT_MOTION_MS = 320
 internal const val SPLIT_PANE_BREAKPOINT_DP = 840f
 internal const val SPLIT_PANE_DIVIDER_DP = 12f
 internal const val SPLIT_PANE_MIN_FRACTION = 0.25f
@@ -17,26 +18,30 @@ internal data class SplitPaneFrame(
     val dividerWidth: Int,
     val articleLeft: Int,
     val articleWidth: Int,
-    val articleOffset: Int,
 )
+
+internal fun holdsSplitPaneGeometry(
+    isDualPane: Boolean,
+    paneOpen: Boolean,
+    transitionRunning: Boolean,
+): Boolean = isDualPane || (!paneOpen && transitionRunning)
 
 internal fun splitPaneFrame(
     width: Int,
     dividerWidth: Int,
-    finalListWidth: Int,
-    progress: Float,
+    listWidth: Int,
     split: Boolean,
+    progress: Float = 1f,
 ): SplitPaneFrame {
-  if (!split) return SplitPaneFrame(width, 0, 0, width, 0)
+  if (!split) return SplitPaneFrame(width, 0, 0, width)
   val gap = dividerWidth.coerceIn(0, width)
-  val settledList = finalListWidth.coerceIn(0, width - gap)
-  val list = width - ((width - settledList) * progress.coerceIn(0f, 1f)).roundToInt()
-  val visibleGap = gap.coerceAtMost(width - list)
-  val articleLeft = list + visibleGap
-  val settledArticleLeft = settledList + gap
-  return SplitPaneFrame(
-      list, visibleGap, articleLeft, width - settledArticleLeft, articleLeft - settledArticleLeft,
-  )
+  val target = listWidth.coerceIn(0, width - gap)
+  val articleWidth = width - target - gap
+  val fraction = progress.coerceIn(0f, 1f)
+  // One moving edge, rounded once. Only the visible part of the gap takes up space.
+  val left = width - ((width - target) * fraction).roundToInt()
+  val visibleGap = (gap * fraction).roundToInt()
+  return SplitPaneFrame(left, visibleGap, left + visibleGap, articleWidth)
 }
 
 internal fun splitPaneWidths(

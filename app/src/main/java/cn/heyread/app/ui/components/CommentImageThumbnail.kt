@@ -45,6 +45,7 @@ fun CommentImageThumbnail(
     var state by
         remember(image.url, image.thumbnailUrl) { mutableStateOf<AsyncImagePainter.State?>(null) }
     val context = LocalContext.current
+    val source = rememberMediaPreviewSource()
     val ratio =
         ((image.width ?: 4).toFloat() / (image.height ?: 3).coerceAtLeast(1)).coerceIn(.6f, 1.8f)
     val height = (112.dp / ratio).coerceIn(68.dp, 140.dp)
@@ -53,7 +54,11 @@ fun CommentImageThumbnail(
             .width(112.dp)
             .height(height)
             .testTag(tag)
-            .clickable(onClick = onClick),
+            .then(source.modifier)
+            .clickable {
+                source.capture(image.thumbnailUrl ?: image.url)
+                onClick()
+            },
         contentAlignment = Alignment.Center,
     ) {
         Surface(

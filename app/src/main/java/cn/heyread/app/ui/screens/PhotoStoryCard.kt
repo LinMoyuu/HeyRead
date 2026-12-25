@@ -34,6 +34,7 @@ internal fun PhotoStoryCard(
   noImages: Boolean,
   onOpen: (Story) -> Unit,
   onBlock: (() -> Unit)?,
+  selected: Boolean = false,
 ) {
   val title = story.title.ifBlank { story.excerpt }
   val author = story.authorProfile?.name.orEmpty().ifBlank { story.author }
@@ -58,7 +59,9 @@ internal fun PhotoStoryCard(
       }
       Text(
         title, Modifier.padding(start = 6.dp, end = 6.dp, top = 9.dp),
-        style = MaterialTheme.typography.titleSmall, color = colors.onSurface,
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = if (selected) FontWeight.Bold else null,
+        color = if (selected) colors.primary else colors.onSurface,
         maxLines = 2, overflow = TextOverflow.Ellipsis,
       )
     } else {
@@ -79,7 +82,7 @@ internal fun PhotoStoryCard(
         Text("“", color = ink.copy(alpha = 0.26f), fontSize = 46.sp, lineHeight = 48.sp)
         Text(
           title, Modifier.align(Alignment.CenterStart).padding(vertical = 26.dp),
-          color = ink, fontSize = 20.sp, lineHeight = 29.sp, fontWeight = FontWeight.Bold,
+          color = if (selected) colors.primary else ink, fontSize = 20.sp, lineHeight = 29.sp, fontWeight = FontWeight.Bold,
           maxLines = 6, overflow = TextOverflow.Ellipsis,
         )
         Spacer(Modifier.align(Alignment.BottomEnd).size(16.dp, 3.dp).background(ink.copy(alpha = 0.3f)))

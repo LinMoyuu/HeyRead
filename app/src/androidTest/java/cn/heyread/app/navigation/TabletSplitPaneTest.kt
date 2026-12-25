@@ -3,17 +3,22 @@ package cn.heyread.app.navigation
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -24,6 +29,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Density
+import cn.heyread.app.ui.screens.ResponsiveFeedGrid
 import androidx.compose.ui.unit.sp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.util.concurrent.atomic.AtomicReference
@@ -38,7 +45,7 @@ class TabletSplitPaneTest {
     @get:Rule val compose = createComposeRule()
 
     @Test
-    fun openingAndClosingAnimateTheListWidth() {
+    fun bothPanesMoveDuringOpenAndClose() {
         val open = androidx.compose.runtime.mutableStateOf(false)
         compose.mainClock.autoAdvance = false
         compose.setContent {
@@ -56,6 +63,7 @@ class TabletSplitPaneTest {
         val opening = width()
         compose.mainClock.advanceTimeBy(400)
         val narrow = width()
+        assertTrue(narrow < full)
         assertTrue(opening > narrow && opening < full)
         compose.runOnIdle { open.value = false }
         compose.mainClock.advanceTimeBy(96)
@@ -63,6 +71,71 @@ class TabletSplitPaneTest {
         assertTrue(closing > narrow && closing < full)
         compose.mainClock.advanceTimeBy(400)
         assertEquals(full, width(), 1f)
+    }
+
+    @Test
+    fun waterfallMovesWithTheDividerWithoutStretchingItsCards() {
+        val open = androidx.compose.runtime.mutableStateOf(true)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val deviceDensity = LocalDensity.current
+                val virtualDensity = Density(maxWidth.value * deviceDensity.density / 1100f)
+                CompositionLocalProvider(LocalDensity provides virtualDensity, LocalWaterfall provides true) {
+                    AdaptiveSplitPane(
+                        savedLeftFraction = .4f,
+                        paneOpen = open.value,
+                        splitArticle = true,
+                        bottomBarVisible = false,
+                        onFractionChanged = {},
+                        mainContent = { modifier, _ ->
+                            ResponsiveFeedGrid(
+                                state = rememberLazyStaggeredGridState(),
+                                modifier = modifier.testTag("resizing-waterfall"),
+                                contentPadding = PaddingValues(),
+                            ) {
+                                items(24) { index ->
+                                    Box(Modifier.height(44.dp).testTag("resizing-card-$index"))
+                                }
+                            }
+                        },
+                        detailContent = { modifier, _, _ -> Box(modifier) },
+                        bottomBar = {},
+                    )
+                }
+            }
+        }
+        fun width() = compose.onNodeWithTag("resizing-waterfall").getBoundsInRoot().let { (it.right - it.left).value }
+        fun firstRowHasThirdCard(): Boolean =
+            compose.onNodeWithTag("resizing-card-0").getBoundsInRoot().top ==
+                compose.onNodeWithTag("resizing-card-2").getBoundsInRoot().top
+        try {
+            compose.mainClock.advanceTimeByFrame()
+            val narrow = width()
+            assertTrue(!firstRowHasThirdCard())
+            compose.runOnIdle { open.value = false }
+            compose.mainClock.advanceTimeBy(176)
+            assertTrue(width() > narrow)
+            val first = compose.onNodeWithTag("resizing-card-0").getBoundsInRoot()
+            assertTrue((first.right - first.left).value < narrow * 0.6f)
+            compose.mainClock.advanceTimeBy(350)
+            assertTrue(firstRowHasThirdCard())
+            val fullWidth = width()
+            assertTrue(fullWidth > narrow)
+            compose.runOnIdle { open.value = true }
+            compose.mainClock.advanceTimeBy(32)
+            var previous = fullWidth
+            repeat(24) {
+                val current = width()
+                assertTrue(current >= narrow - 1f && current <= previous + 1f)
+                previous = current
+                compose.mainClock.advanceTimeByFrame()
+            }
+            assertEquals(narrow, width(), 1f)
+            assertTrue(!firstRowHasThirdCard())
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
     }
 
     @Test
@@ -108,14 +181,24 @@ class TabletSplitPaneTest {
             compose.mainClock.advanceTimeBy(96)
             val list = compose.onNodeWithTag("article-test-list").getBoundsInRoot()
             assertTrue(list.right > expectedLeft - gap)
-            assertArticleEdge()
+            val slidingDetail = compose.onNodeWithTag("article-test-detail").getBoundsInRoot()
+            assertTrue(slidingDetail.left > expectedLeft)
+            assertTrue(slidingDetail.left < bounds.right)
+            val movingGap = compose.onNodeWithTag("split-pane-divider-background").getBoundsInRoot()
+            assertEquals(list.right.value, movingGap.left.value, 1f)
+            assertEquals(movingGap.right.value, slidingDetail.left.value, 1f)
             compose.mainClock.advanceTimeBy(400)
             assertArticleEdge()
             assertEquals(expectedLeft.value,
                 compose.onNodeWithTag("article-test-detail").getBoundsInRoot().left.value, 1f)
             compose.runOnIdle { open.value = false }
             compose.mainClock.advanceTimeBy(96)
-            assertArticleEdge()
+            val closingList = compose.onNodeWithTag("article-test-list").getBoundsInRoot()
+            assertTrue(closingList.right > expectedLeft - gap && closingList.right < bounds.right)
+            val closingGap = compose.onNodeWithTag("split-pane-divider-background").getBoundsInRoot()
+            val closingDetail = compose.onNodeWithTag("article-test-detail").getBoundsInRoot()
+            assertEquals(closingList.right.value, closingGap.left.value, 1f)
+            assertEquals(closingGap.right.value, closingDetail.left.value, 1f)
             compose.mainClock.advanceTimeBy(400)
             assertEquals(bounds.right.value,
                 compose.onNodeWithTag("article-test-list").getBoundsInRoot().right.value, 1f)

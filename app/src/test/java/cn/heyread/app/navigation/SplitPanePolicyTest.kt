@@ -6,18 +6,35 @@ import org.junit.Test
 
 class SplitPanePolicyTest {
   @Test
-  fun gapSeparatesBothPanesAtEveryFrameWithoutResizingTheArticle() {
-    for (step in 0..100) {
-      val frame = splitPaneFrame(1200, 14, 400, step / 100f, split = true)
-      assertEquals(786, frame.articleWidth)
-      assertEquals(frame.listWidth + frame.dividerWidth, frame.articleLeft)
-      assertEquals(frame.articleLeft - 414, frame.articleOffset)
-      assertTrue(frame.dividerWidth in 0..14)
+  fun sharedEdgeMovesMonotonicallyAndArticleKeepsItsFinalWidth() {
+    for (target in listOf(300, 400, 600, 870)) {
+      var lastWidth = 1200
+      for (step in 0..100) {
+        val progress = step / 100f
+        val frame = splitPaneFrame(1200, 14, target, split = true, progress = progress)
+        assertTrue(frame.listWidth in target..lastWidth)
+        assertEquals(1200 - target - 14, frame.articleWidth)
+        assertEquals(frame.listWidth + frame.dividerWidth, frame.articleLeft)
+        assertTrue(frame.articleLeft + frame.articleWidth >= 1200)
+        if (step == 50) assertEquals((1200 + target) / 2, frame.listWidth)
+        lastWidth = frame.listWidth
+      }
+      assertEquals(target, lastWidth)
     }
-    assertEquals(SplitPaneFrame(400, 14, 414, 786, 0),
-        splitPaneFrame(1200, 14, 400, 1f, split = true))
-    assertEquals(SplitPaneFrame(1200, 0, 0, 1200, 0),
-        splitPaneFrame(1200, 14, 400, 0f, split = false))
+  }
+
+  @Test
+  fun closingKeepsTheMovingEdgeUntilTheArticleHasLeftTheViewport() {
+    val closing = splitPaneFrame(1200, 14, 400, holdsSplitPaneGeometry(false, false, true), 0.25f)
+    assertEquals(1000, closing.listWidth)
+    assertEquals(786, closing.articleWidth)
+    val closed = splitPaneFrame(1200, 14, 400, holdsSplitPaneGeometry(false, false, false))
+    assertEquals(SplitPaneFrame(1200, 0, 0, 1200), closed)
+  }
+
+  @Test
+  fun switchingToAFullPageDoesNotRetainTheSplitWidths() {
+    assertEquals(false, holdsSplitPaneGeometry(false, true, true))
   }
 
   @Test

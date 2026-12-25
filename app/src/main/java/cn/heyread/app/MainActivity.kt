@@ -17,6 +17,7 @@ import dagger.hilt.android.AndroidEntryPoint
 class MainActivity : ComponentActivity() {
   private var startupPreDrawGate: StartupPreDrawGate? = null
 
+  @Suppress("DEPRECATION")
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     val transparent = android.graphics.Color.TRANSPARENT
@@ -25,6 +26,7 @@ class MainActivity : ComponentActivity() {
       navigationBarStyle = SystemBarStyle.auto(transparent, transparent),
     )
     if (Build.VERSION.SDK_INT >= 29) {
+      window.isStatusBarContrastEnforced = false
       window.isNavigationBarContrastEnforced = false
     }
     val gate = StartupPreDrawGate(window.decorView)

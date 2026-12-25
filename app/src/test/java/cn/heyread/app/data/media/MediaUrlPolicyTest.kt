@@ -38,6 +38,17 @@ class MediaUrlPolicyTest {
     }
 
     @Test
+    fun savingDoesNotFallBackToAnIdentifiablePreview() {
+        val thumbnail = "https://img.max-c.com/a.jpg?imageView2/2/w/300"
+        assertEquals("https://img.max-c.com/a.jpg", MediaImage(thumbnail).exportUrl)
+        assertEquals(null, MediaImage("$thumbnail&token=signed").exportUrl)
+        assertEquals(null, MediaImage("https://cdn.example/a.jpg?imageView2/2/w/300").exportUrl)
+        assertEquals(null, MediaImage(thumbnail, "http://cdn.example/full.jpg").exportUrl)
+        assertEquals("https://cdn.example/full.jpg",
+            MediaImage(thumbnail, "https://cdn.example/full.jpg").exportUrl)
+    }
+
+    @Test
     fun malformedOrNonHttpsUrlsAreRejectedSafely() {
         assertEquals(null, MediaUrlPolicy.originalOrPreview("http://cdn.example/image.jpg"))
         assertEquals(

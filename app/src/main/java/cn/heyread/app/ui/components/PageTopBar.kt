@@ -22,6 +22,7 @@ fun PageTopBar(
     title: String,
     isRoot: Boolean,
     onBack: () -> Unit,
+    titleContent: (@Composable () -> Unit)? = null,
     actions: @Composable () -> Unit = {},
 ) {
     Surface(color = MaterialTheme.colorScheme.background) {
@@ -38,9 +39,9 @@ fun PageTopBar(
             }
             Box(
                 Modifier.weight(1f).height(48.dp).testTag("page-title-slot"),
-                contentAlignment = Alignment.CenterStart,
+                contentAlignment = if (titleContent == null) Alignment.CenterStart else Alignment.Center,
             ) {
-                Text(
+                if (titleContent != null) titleContent() else Text(
                     title,
                     fontSize = 22.sp,
                     fontWeight = FontWeight.SemiBold,

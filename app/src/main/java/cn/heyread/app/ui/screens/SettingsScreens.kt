@@ -40,7 +40,6 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -94,6 +93,7 @@ import cn.heyread.app.ui.motion.LocalSharedCoverEntryId
 import cn.heyread.app.ui.motion.cancelSharedCoverOnScroll
 import cn.heyread.app.viewmodel.AccountUiState
 import cn.heyread.app.viewmodel.UiState
+import cn.heyread.app.data.media.normalizedAvatarUrl
 import coil.compose.AsyncImagePainter
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.collect
@@ -139,6 +139,8 @@ fun MineSettingsContent(
   onRemoveFont: (String) -> Unit = {},
   onOpenOwnProfile: () -> Unit = {},
   onContentBlockingAction: (ContentBlockingAction) -> Unit = {},
+  onResetSettings: (() -> Unit)? = null,
+  onResetDivider: (() -> Unit)? = null,
 ) {
   var selectedCategoryName by rememberSaveable { mutableStateOf<String?>(null) }
   var gatewayDraft by rememberSaveable(ui.gateway) { mutableStateOf(ui.gateway) }
@@ -207,6 +209,8 @@ fun MineSettingsContent(
             onContentBlockingAction = onContentBlockingAction,
             isCurrentPage = isCurrentPage,
             showTopBar = category == SettingsCategory.LocalHistory,
+            onResetSettings = onResetSettings,
+            onResetDivider = onResetDivider,
           )
         }
       }
@@ -244,7 +248,6 @@ fun SettingsOverviewScreen(
           tag = "settings-account-favorites",
           onClick = onOpenFavorites,
         )
-        GroupDivider()
         SettingsRow(
           icon = { Icon(Icons.Filled.DateRange, null) },
           title = "账号浏览历史",
@@ -257,8 +260,7 @@ fun SettingsOverviewScreen(
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
       GroupHeading("设置")
       SettingsGroup {
-        SettingsCategory.entries.forEachIndexed { index, category ->
-          if (index > 0) GroupDivider()
+        SettingsCategory.entries.forEach { category ->
           val icon =
             when (category) {
               SettingsCategory.Appearance -> Icons.Filled.Settings
@@ -387,21 +389,6 @@ private fun AccountAvatar(
   }
 }
 
-internal fun normalizedAvatarUrl(raw: String?): String? {
-  val value =
-    raw?.trim()?.takeIf {
-      it.isNotEmpty() &&
-        it.length <= 2048 &&
-        it.none { char -> char.isWhitespace() || char.code < 0x20 || char.code in 0x7f..0x9f }
-    } ?: return null
-  val candidate = if (value.startsWith("//")) "https:$value" else value
-  val uri = runCatching { android.net.Uri.parse(candidate) }.getOrNull() ?: return null
-  if (!uri.scheme.equals("https", ignoreCase = true)) return null
-  val authority = uri.encodedAuthority ?: return null
-  if (uri.host.isNullOrBlank() || authority.contains('@')) return null
-  return candidate
-}
-
 @Composable
 private fun AccountText(account: AccountUiState, modifier: Modifier) {
   val session = account.session
@@ -472,6 +459,8 @@ fun SettingsCategoryScreen(
   isCurrentPage: Boolean = true,
   scrollState: ScrollState = rememberScrollState(),
   showTopBar: Boolean = false,
+  onResetSettings: (() -> Unit)? = null,
+  onResetDivider: (() -> Unit)? = null,
 ) {
   var pendingRemovalId by remember { mutableStateOf<String?>(null) }
   val pendingFont = ui.importedFonts.firstOrNull { it.id == pendingRemovalId }
@@ -542,9 +531,13 @@ fun SettingsCategoryScreen(
           )
           LocalHistorySettings(ui, onOpenStory, onClearHistory, onRetryHistory, isCurrentPage)
         }
-        SettingsCategory.About -> AboutSettings()
+        SettingsCategory.About -> Unit
       }
-      TextButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) { Text("返回我的") }
+      if (category == SettingsCategory.About) {
+        AboutSettings(ui, onResetSettings, onResetDivider, isCurrentPage)
+      } else {
+        TextButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) { Text("返回我的") }
+      }
     }
   }
   MotionAlertDialog(
@@ -622,7 +615,6 @@ private fun ReadingTypographySettings(
         )
       },
     )
-    GroupDivider()
     PreferenceSlider(
       title = "行高",
       value = current.lineHeightMultiplier,
@@ -652,7 +644,6 @@ private fun ReadingTypographySettings(
         )
       },
     )
-    GroupDivider()
     PreferenceSlider(
       title = "段间距",
       value = current.paragraphSpacingDp,
@@ -688,7 +679,6 @@ private fun ReadingTypographySettings(
       style = MaterialTheme.typography.bodySmall,
       color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
-    GroupDivider()
     SectionLabel("全局字体")
     Text(
       "所选字体用于应用界面和正文；字号、行高与段间距只影响正文。",
@@ -973,7 +963,7 @@ private fun AppearanceSettings(
     }
   }
   SettingsGroup {
-    SectionLabel("点击文章后的行为")
+    SectionLabel("内容打开方式")
     ArticleOpenMode.entries.forEach { mode ->
       OptionRow(
         "settings-article-open-${mode.key}",
@@ -1008,7 +998,6 @@ private fun AppearanceSettings(
   ui.themeNotice?.let { NoticeCard(it, error = true) }
   SettingsGroup {
     ToggleRow("settings-motion", "界面动效", "页面转场、列表入场和按压反馈", ui.motionEnabled, onMotionChange)
-    GroupDivider()
     ToggleRow("settings-no-images", "无图模式", "不加载资讯封面，节省流量", ui.noImages, onNoImagesChange)
   }
   SettingsGroup {
@@ -1019,7 +1008,6 @@ private fun AppearanceSettings(
       ui.scrollChromeEnabled,
       onScrollChromeEnabledChange,
     )
-    GroupDivider()
     Column(Modifier.selectableGroup()) {
       listOf("top" to "仅顶栏", "bottom" to "仅底栏", "both" to "顶栏和底栏").forEach { (value, label) ->
         OptionRow(
@@ -1166,14 +1154,16 @@ private fun LocalHistorySettings(
 }
 
 @Composable
-private fun AboutSettings() {
+private fun AboutSettings(
+  ui: UiState,
+  onResetSettings: (() -> Unit)?,
+  onResetDivider: (() -> Unit)?,
+  isCurrentPage: Boolean,
+) {
+  var confirmReset by rememberSaveable { mutableStateOf(false) }
   SettingsGroup {
     SectionLabel("关于盒阅")
     Text("盒阅是独立第三方阅读客户端，与小黑盒无隶属关系。", Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-    HorizontalDivider(
-      Modifier.padding(horizontal = 16.dp),
-      color = MaterialTheme.colorScheme.outlineVariant,
-    )
     Text(
       "小黑盒内容来自小黑盒；Steam 内容来自 Steam Community。演示数据会明确标注。",
       Modifier.padding(16.dp),
@@ -1181,6 +1171,39 @@ private fun AboutSettings() {
       color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
   }
+  if (onResetSettings != null || onResetDivider != null) {
+    SettingsGroup {
+      if (onResetSettings != null)
+        SettingsRow(
+          icon = { Icon(Icons.Filled.Settings, null) },
+          title = "恢复默认偏好",
+          subtitle = if (ui.settingsResetting) "正在恢复默认设置…" else "恢复外观、阅读、数据来源和屏蔽设置，保留登录",
+          tag = "settings-reset-preferences",
+          onClick = { if (!ui.settingsResetting && !ui.fontBusy) confirmReset = true },
+        )
+      if (onResetDivider != null)
+        SettingsRow(
+          icon = { Icon(Icons.Filled.Settings, null) },
+          title = "恢复默认分栏比例",
+          subtitle = "恢复平板横屏左右栏的默认比例",
+          tag = "settings-reset-divider",
+          onClick = onResetDivider,
+        )
+    }
+    ui.settingsResetMessage?.let { NoticeCard(it, error = ui.settingsResetFailed) }
+  }
+  MotionAlertDialog(
+    visible = confirmReset && isCurrentPage,
+    onDismiss = { confirmReset = false },
+    title = "恢复默认偏好？",
+    message = "应用设置和内容屏蔽规则将恢复默认。登录状态、阅读历史和导入的字体会保留。",
+    confirmLabel = "恢复",
+    dismissLabel = "取消",
+    onConfirm = {
+      confirmReset = false
+      onResetSettings?.invoke()
+    },
+  )
 }
 
 @Composable
@@ -1215,14 +1238,6 @@ private fun SettingsGroup(content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun GroupDivider() {
-  HorizontalDivider(
-    Modifier.padding(start = 68.dp, end = 14.dp),
-    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .55f),
-  )
-}
-
-@Composable
 private fun SettingsRow(
   icon: @Composable () -> Unit,
   title: String,
@@ -1236,10 +1251,6 @@ private fun SettingsRow(
       .heightIn(min = 68.dp)
       .selectable(selected = selected, role = Role.Button, onClick = onClick)
       .testTag(tag)
-      .background(
-        if (selected) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f)
-        else MaterialTheme.colorScheme.surfaceContainerLow
-      )
       .padding(horizontal = 14.dp, vertical = 9.dp),
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1252,7 +1263,12 @@ private fun SettingsRow(
       icon()
     }
     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-      Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+      Text(
+        title,
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+        color = if (selected) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Unspecified,
+      )
       Text(
         subtitle,
         style = MaterialTheme.typography.bodySmall,

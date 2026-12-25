@@ -80,7 +80,7 @@ class SharedCoverNavigationReturnTest {
   }
 
   @Test
-  fun productionPhoneDualHostRestoresReturnOverlayAcrossFiveRoundsAndQuickReopen() {
+  fun productionPhoneReturnsWithoutZoomingAndStillSupportsQuickReopen() {
     compose.mainClock.autoAdvance = false
     val requestedImages = Collections.synchronizedList(mutableListOf<String>())
     val viewModel = prepareDemoViewModel()
@@ -102,7 +102,6 @@ class SharedCoverNavigationReturnTest {
     awaitImagePixels(requestedImages)
 
     repeat(5) { round ->
-      val originalSourceBounds = bounds(coverTag)
       openAndSettle(cardTag)
       val detailBounds = bounds("detail-cover-demo-1")
       assertTrue("round $round loaded the actual detail cover", detailBounds.width > 1f)
@@ -113,39 +112,22 @@ class SharedCoverNavigationReturnTest {
       advanceFrame()
       assertPatternPixels("round $round first frame after system Back", captureRoot())
 
-      val firstOverlay = awaitReturnOverlay(round)
-      repeat(8) { advanceFrame() }
-      val movingOverlay = returnOverlayBounds()
-      val distanceMoved = centerDistance(firstOverlay, movingOverlay)
-      val distanceToSourceAtStart = centerDistance(firstOverlay, originalSourceBounds)
-      val distanceToSourceAtMidpoint = centerDistance(movingOverlay, originalSourceBounds)
-      assertTrue(
-        "round $round draws a moving production return overlay (start=$firstOverlay mid=$movingOverlay)",
-        distanceMoved > 2f,
-      )
-      assertTrue(
-        "round $round reverse overlay moves toward the original source bounds",
-        distanceToSourceAtMidpoint < distanceToSourceAtStart,
-      )
-      assertPatternPixels("round $round return midpoint", captureRoot())
-
-      repeat(36) { advanceFrame() }
-      assertTrue(
-        "round $round releases the drawn return overlay",
-        compose.onAllNodesWithTag("shared-cover-overlay-return").fetchSemanticsNodes().isEmpty(),
-      )
+      repeat(44) {
+        assertNoReturnOverlay("round $round")
+        advanceFrame()
+      }
       compose.onNodeWithTag(cardTag).assertIsDisplayed()
       val sourceBounds = bounds(coverTag)
       assertTrue("round $round restores the real source cover", sourceBounds.width > 1f)
       assertPatternPixels("round $round settled source", captureRoot())
     }
 
-    // Reopen while the paired return is still moving, then complete one final real round trip.
+    // Reopen before the sliding return has settled.
     openAndSettle(cardTag)
     dispatchSystemBack()
     advanceFrame()
     assertPatternPixels("quick-reopen return first frame", captureRoot())
-    awaitReturnOverlay(5)
+    assertNoReturnOverlay("quick reopen")
     repeat(2) { advanceFrame() }
     val quickSourceAtReopen = unclippedAndVisibleBounds(coverTag)
     assertTrue(
@@ -221,7 +203,7 @@ class SharedCoverNavigationReturnTest {
     dispatchSystemBack()
     advanceFrame()
     assertPatternPixels("restored pointer return first frame", captureRoot())
-    awaitReturnOverlay(7)
+    assertNoReturnOverlay("restored pointer return")
     repeat(36) { advanceFrame() }
     assertTrue(
       "restored pointer roundtrip releases its return overlay",
@@ -242,20 +224,12 @@ class SharedCoverNavigationReturnTest {
     compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
   }
 
-  private fun awaitReturnOverlay(round: Int): Rect {
-    repeat(48) {
-      val node = compose.onAllNodesWithTag("shared-cover-overlay-return").fetchSemanticsNodes()
-      if (node.isNotEmpty()) return node.first().boundsInRoot
-      advanceFrame()
-      if (it % 4 == 0)
-        assertPatternPixels("round $round waiting for restored source", captureRoot())
-    }
-    assertTrue("round $round creates the real return-direction overlay", false)
-    return Rect.Zero
+  private fun assertNoReturnOverlay(step: String) {
+    assertTrue(
+      "$step returns to the feed without a shared cover overlay",
+      compose.onAllNodesWithTag("shared-cover-overlay-return").fetchSemanticsNodes().isEmpty(),
+    )
   }
-
-  private fun returnOverlayBounds(): Rect =
-    compose.onNodeWithTag("shared-cover-overlay-return").fetchSemanticsNode().boundsInRoot
 
   private fun bounds(tag: String): Rect =
     compose.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
@@ -271,12 +245,6 @@ class SharedCoverNavigationReturnTest {
   }
 
   private data class CoverBounds(val unclipped: Rect, val visible: Rect)
-
-  private fun centerDistance(first: Rect, second: Rect): Float {
-    val dx = first.center.x - second.center.x
-    val dy = first.center.y - second.center.y
-    return kotlin.math.sqrt(dx * dx + dy * dy)
-  }
 
   private fun captureRoot(): ImageBitmap = compose.onRoot().captureToImage()
 

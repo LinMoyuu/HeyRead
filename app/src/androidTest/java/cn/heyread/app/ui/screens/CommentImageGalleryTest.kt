@@ -10,6 +10,8 @@ import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.doubleClick
@@ -121,7 +123,7 @@ class CommentImageGalleryTest {
     compose.onNodeWithTag("comment-image-root-2").performClick()
     compose.onNodeWithTag("media-page-indicator").assertTextEquals("3/4")
     saveGalleryScreenshot("v133-comment-gallery-3-of-4.png")
-    compose.onNodeWithTag("media-close").performClick()
+    compose.onNodeWithTag("media-preview").performSemanticsAction(SemanticsActions.Dismiss)
     compose.onNodeWithTag("comment-image-reply-0").performClick()
     compose.onNodeWithTag("media-page-indicator").assertTextEquals("4/4")
     saveGalleryScreenshot("v133-comment-gallery-4-of-4.png")
