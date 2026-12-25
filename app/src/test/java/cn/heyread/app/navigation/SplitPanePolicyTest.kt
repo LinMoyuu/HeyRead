@@ -6,6 +6,21 @@ import org.junit.Test
 
 class SplitPanePolicyTest {
   @Test
+  fun railPreferenceOnlyChangesNavigationOnLandscapeTablets() {
+    assertTrue(isLandscapeTablet(800f, 600f))
+    assertTrue(!isLandscapeTablet(1200f, 599f))
+    assertTrue(!isLandscapeTablet(900f, 1200f))
+    assertTrue(!isLandscapeTablet(840f, 840f))
+    for (route in listOf("discover", "games", "dynamic", "mine")) {
+      assertEquals(RootNavigation.RAIL, rootNavigation(true, true, route))
+      assertEquals(RootNavigation.BOTTOM, rootNavigation(true, false, route))
+      assertEquals(RootNavigation.BOTTOM, rootNavigation(false, true, route))
+    }
+    assertEquals(RootNavigation.HIDDEN, rootNavigation(true, true, "search"))
+    assertEquals(RootNavigation.HIDDEN, rootNavigation(true, false, null))
+  }
+
+  @Test
   fun sharedEdgeMovesMonotonicallyAndArticleKeepsItsFinalWidth() {
     for (target in listOf(300, 400, 600, 870)) {
       var lastWidth = 1200

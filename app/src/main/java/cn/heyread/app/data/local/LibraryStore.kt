@@ -44,6 +44,9 @@ data class StartupAppearance(
   val noImages: Boolean,
   val readingPreferences: ReadingPreferences,
   val importedFonts: List<ImportedReadingFont>,
+  val tabletRail: Boolean = true,
+  val floatingBottomBar: Boolean = false,
+  val floatingArticleActions: Boolean = false,
   val scrollChromeEnabled: Boolean = true,
   val scrollChromeScope: String = DEFAULT_SCROLL_CHROME_SCOPE,
 )
@@ -92,6 +95,9 @@ class LibraryStore internal constructor(
   private val theme = stringPreferencesKey("theme")
   private val themeAccent = stringPreferencesKey("theme_accent")
   private val motionEnabled = booleanPreferencesKey("motion_enabled")
+  private val tabletRail = booleanPreferencesKey("tablet_rail")
+  private val floatingBottomBar = booleanPreferencesKey("floating_bottom_bar")
+  private val floatingArticleActions = booleanPreferencesKey("floating_article_actions")
   private val scrollChromeEnabled = booleanPreferencesKey("scroll_chrome_enabled")
   private val scrollChromeScope = stringPreferencesKey("scroll_chrome_scope")
   private val noImages = booleanPreferencesKey("no_images")
@@ -132,7 +138,8 @@ class LibraryStore internal constructor(
   suspend fun resetSettings() {
     preferencesStore.edit { values ->
       listOf(
-        theme, themeAccent, motionEnabled, scrollChromeEnabled, scrollChromeScope, noImages,
+        theme, themeAccent, motionEnabled, tabletRail, floatingBottomBar, floatingArticleActions,
+        scrollChromeEnabled, scrollChromeScope, noImages,
         gateway, waterfallCardStyle, articleOpenMode, tabletLayout, homeLayout, contentBlockingConfigKey,
         readingFontSize, readingLineHeight, readingParagraphSpacing, readingFontFamily,
       ).forEach { values.remove(it) }
@@ -160,6 +167,9 @@ class LibraryStore internal constructor(
       noImages = snapshot[noImages] ?: false,
       readingPreferences = decodeReadingPreferences(snapshot),
       importedFonts = readImportedFonts(snapshot[importedReadingFontsKey]),
+      tabletRail = snapshot[tabletRail] ?: true,
+      floatingBottomBar = snapshot[floatingBottomBar] ?: false,
+      floatingArticleActions = snapshot[floatingArticleActions] ?: false,
       scrollChromeEnabled = snapshot[scrollChromeEnabled] ?: true,
       scrollChromeScope =
         snapshot[scrollChromeScope]?.takeIf { it in SCROLL_CHROME_SCOPES }
@@ -172,6 +182,18 @@ class LibraryStore internal constructor(
   }
 
   suspend fun getMotionEnabled() = preferencesStore.data.first()[motionEnabled] ?: true
+
+  suspend fun setTabletRail(value: Boolean) {
+    preferencesStore.edit { it[tabletRail] = value }
+  }
+
+  suspend fun setFloatingBottomBar(value: Boolean) {
+    preferencesStore.edit { it[floatingBottomBar] = value }
+  }
+
+  suspend fun setFloatingArticleActions(value: Boolean) {
+    preferencesStore.edit { it[floatingArticleActions] = value }
+  }
 
   suspend fun setScrollChromeEnabled(value: Boolean) {
     preferencesStore.edit { it[scrollChromeEnabled] = value }

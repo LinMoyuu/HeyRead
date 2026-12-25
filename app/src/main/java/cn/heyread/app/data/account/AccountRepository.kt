@@ -7,7 +7,12 @@ import cn.heyread.app.data.model.AuthorProfile
 import cn.heyread.app.data.model.Channel
 import cn.heyread.app.data.model.Source
 import cn.heyread.app.data.model.Story
+import cn.heyread.app.data.model.CyRecord
+import cn.heyread.app.data.model.libraryKey
 import cn.heyread.app.data.remote.WebRequestSigner
+import cn.heyread.app.data.remote.detailImage
+import cn.heyread.app.data.remote.detailTitle
+import cn.heyread.app.data.remote.firstValue
 import cn.heyread.app.data.rich.OfficialEmojiCatalog
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -220,6 +225,7 @@ class AccountRepository(
       withFeedVideo(withPublicVideo(articleContent, link, body, webLink), story.feedVideo)
     val authorProfile =
       parseProfile(body.optJSONObject("user"), body.optString("ip_location"))
+        ?: parseProfile(link.optJSONObject("user"), link.optString("ip_location"))
         ?: parseProfile(webLink.optJSONObject("poster"), webLink.optString("ip_location"))
         ?: story.authorProfile
     val sections =
@@ -235,13 +241,21 @@ class AccountRepository(
     val hasContent = hasReadableContent(resolvedBlocks)
     val finalStory =
       story.copy(
+        title =
+          detailTitle(story.title, webLink, body, link).ifBlank {
+            firstValue(link, "description")
+          },
+        image = detailImage(story.image, resolvedBlocks, webLink, link, body),
         body =
           resolvedBlocks.filterIsInstance<ArticleBlock.Paragraph>().joinToString("\n\n") {
             it.text
           },
         detailNotice = if (hasContent) null else "官方接口当前没有返回可读取的文章正文。",
-        url = webLink.optString("share_url").takeIf { it.startsWith("https://") } ?: story.url,
-        author = authorProfile?.name ?: story.author,
+        url =
+          sequenceOf(webLink, link)
+            .map { firstValue(it, "share_url") }
+            .firstOrNull { it.startsWith("https://", ignoreCase = true) } ?: story.url,
+        author = authorProfile?.name?.takeIf(String::isNotBlank) ?: story.author,
         authorProfile = authorProfile,
         sections = sections,
         hashtags = hashtags,
@@ -597,16 +611,69 @@ class AccountRepository(
     }
   }
 
-  suspend fun loadCloudFavorites(folderId: String?, page: Int): CloudListPage {
+  suspend fun loadCloudFavorites(folderId: String?, page: Int): CloudListPage =
+    favoritePage(folderId, page * PAGE_SIZE)
+
+  private suspend fun cyPage(offset: Int): CloudListPage {
+    val body = successfulJson("/bbs/app/profile/bbs/comment/list", mapOf(
+      "offset" to offset.toString(), "limit" to "30", "only_cy" to "1", "filter_type" to "0",
+    ))
+    val rows = body.getJSONArray("result")
+    val stories = (0 until rows.length()).mapNotNull { index ->
+      val row = rows.optJSONObject(index) ?: return@mapNotNull null
+      val link = row.optJSONObject("link")
+      val id = firstValue(row, "linkid").ifBlank {
+        link?.let { firstValue(it, "linkid", "link_id", "id") }.orEmpty()
+      }
+      if (!id.matches(Regex("[1-9][0-9]*"))) return@mapNotNull null
+      val article = JSONObject().put("linkid", id)
+        .put("title", firstValue(row, "link_title", "title"))
+        .put("description", firstValue(row, "link_desc", "description"))
+        .put("username", firstValue(row, "link_user"))
+        .put("img", firstValue(row, "link_img"))
+        .put("h_src", firstValue(row, "h_src"))
+        .put("create_at", firstValue(row, "create_at"))
+      link?.keys()?.forEach { field ->
+        if (!link.isNull(field) && link.optString(field).isNotBlank()) article.put(field, link.get(field))
+      }
+      fun clean(value: String) = org.jsoup.Jsoup.parse(value.take(8000)).text()
+      val commentId = firstValue(row, "comment_id", "comment_a_id")
+        .takeUnless { it.isBlank() || it == "0" || it == "null" }
+      val parent = row.optJSONObject("parent_comment")
+      val root = firstValue(row, "root_comment_id").takeIf { it.matches(Regex("[1-9][0-9]*")) }
+      val note = clean(firstValue(row, "text", "comment_a_text"))
+      val quote = clean(parent?.let { firstValue(it, "text", "content") }.orEmpty()
+        .ifBlank { firstValue(row, "comment_b_text") })
+      val author = (parent?.optJSONObject("user") ?: row.optJSONObject("user_b"))
+        ?.let { firstValue(it, "username", "nickname") }.orEmpty()
+      val reply = (parent != null && parent.length() > 0) || quote.isNotBlank() ||
+        (root != null && root != commentId)
+      val record = CyRecord(commentId, note, reply, quote, if (reply) author else "",
+        firstValue(row, "create_at"))
+      normalizePost(article.put("linkid", id))?.copy(cyRecord = record)
+    }.distinctBy { it.libraryKey }
+    return CloudListPage(stories, rows.length() >= 30, rows.length())
+  }
+
+  suspend fun favoritePage(folderId: String?, offset: Int): CloudListPage {
+    if (folderId == CY_SCOPE) return cyPage(offset)
+    require(offset >= 0)
     val params =
       linkedMapOf(
-        "offset" to (page * PAGE_SIZE).toString(),
+        "offset" to offset.toString(),
         "limit" to PAGE_SIZE.toString(),
         "enable_new_style_collect" to "1",
       )
     folderId?.let { params["folder_id"] = it }
     val body = successfulJson(FAVORITE_LINKS, params)
-    return parseCloudPage(body)
+    return parseCloudPage(body, favorites = true)
+  }
+
+  suspend fun moveFavorite(story: Story, folderId: String) {
+    require(story.source == Source.HEYBOX && story.id.matches(Regex("[1-9][0-9]*")))
+    require(folderId.matches(Regex("[1-9][0-9]*")))
+    val form = FormBody.Builder().add("folder_id", folderId).add("link_id", story.id).build()
+    writeForm("/bbs/app/profile/fav/folder/move", mapOf("enable_new_style_collect" to "1"), form)
   }
 
   suspend fun loadCloudHistory(page: Int): CloudListPage =
@@ -621,11 +688,35 @@ class AccountRepository(
       )
     )
 
-  suspend fun setCloudFavorite(story: Story, saved: Boolean) {
+  suspend fun selectableFolders(): List<CloudFolder> {
+    val folders = successfulJson("/bbs/app/profile/fav/folders", mapOf("enable_new_style_collect" to "1"))
+      .getJSONObject("result").getJSONArray("folders")
+    return List(folders.length()) { index ->
+      val folder = folders.getJSONObject(index)
+      CloudFolder(folder.get("id").toString(), folder.getString("name"))
+    }.filter { it.id.matches(Regex("[1-9][0-9]*")) }.distinctBy { it.id }
+  }
+
+  suspend fun createFolder(name: String): CloudFolder {
+    require(name.isNotBlank())
+    val folder = write("/bbs/app/profile/fav/folder/add", mapOf("name" to name))
+      .getJSONObject("result").getJSONObject("folder")
+    return CloudFolder(folder.get("id").toString(), name)
+  }
+
+  suspend fun setCloudFavorite(story: Story, saved: Boolean, folderId: String? = null, userId: String? = null) {
     require(story.source == Source.HEYBOX)
     write(
       FAVOUR,
-      mapOf("link_id" to story.id, "favour_type" to if (saved) "1" else "2"),
+      buildMap {
+        put("link_id", story.id)
+        put("favour_type", if (saved) "1" else "2")
+        if (folderId != null) {
+          require(saved && folderId.isNotBlank() && folderId != "null")
+          put("folder_id", folderId)
+          put("userid", requireNotNull(userId))
+        }
+      },
       story.hSrc,
     )
   }
@@ -673,14 +764,14 @@ class AccountRepository(
     writeForm(COMMENT_CREATE, params, form)
   }
 
-  private suspend fun write(path: String, formValues: Map<String, String>, hSrc: String? = null) {
+  private suspend fun write(path: String, formValues: Map<String, String>, hSrc: String? = null): JSONObject {
     val form =
       FormBody.Builder().apply { formValues.forEach { (key, value) -> add(key, value) } }.build()
     val params = hSrc?.takeIf(String::isNotBlank)?.let { mapOf("h_src" to it) } ?: emptyMap()
-    writeForm(path, params, form)
+    return writeForm(path, params, form)
   }
 
-  private suspend fun writeForm(path: String, params: Map<String, String>, form: FormBody) {
+  private suspend fun writeForm(path: String, params: Map<String, String>, form: FormBody): JSONObject {
     val response =
       execute(
         Request.Builder()
@@ -692,7 +783,7 @@ class AccountRepository(
           .header("User-Agent", "HeyRead/1.2 (Android)")
           .build()
       )
-    requireBusinessSuccess(JSONObject(response))
+    return JSONObject(response).also(::requireBusinessSuccess)
   }
 
   suspend fun search(query: String, offset: Int, limit: Int = 20): SearchPage {
@@ -757,7 +848,7 @@ class AccountRepository(
     }
   }
 
-  private suspend fun parseCloudPage(body: JSONObject): CloudListPage {
+  private suspend fun parseCloudPage(body: JSONObject, favorites: Boolean = false): CloudListPage {
     val result = body.optJSONObject("result") ?: JSONObject()
     val array =
       findKnownArray(
@@ -781,14 +872,21 @@ class AccountRepository(
       )
     val stories =
       (0 until (array?.length() ?: 0))
-        .mapNotNull { index -> normalizePost(array?.optJSONObject(index), depth = 0) }
+        .mapNotNull { index ->
+          val row = array?.optJSONObject(index) ?: return@mapNotNull null
+          if (favorites && row.optString("is_deleted") in setOf("1", "true")) return@mapNotNull null
+          normalizePost(row, depth = 0)
+        }
         .distinctBy { "${it.source}:${it.id}" }
     val hasMore =
       result.optBoolean(
         "has_more",
         result.optBoolean("hasMore", (array?.length() ?: 0) >= PAGE_SIZE),
       )
-    return CloudListPage(stories, hasMore)
+    val count = array?.length() ?: 0
+    val more = if (favorites && result.has("has_next"))
+      result.optString("has_next") in setOf("1", "true") else hasMore
+    return CloudListPage(stories, count > 0 && more, count)
   }
 
   internal fun normalizePost(value: JSONObject?, depth: Int = 0): Story? {
@@ -1237,8 +1335,10 @@ class AccountRepository(
   internal fun fallbackArticleBlocks(link: JSONObject, body: JSONObject): List<ArticleBlock> {
     val blocks =
       sequenceOf(
-          jsonText(link, "text", "content"),
-          jsonText(body, "text", "content"),
+          link.optJSONArray("content")?.toString() ?: jsonText(link, "content"),
+          link.optJSONArray("text")?.toString() ?: jsonText(link, "text"),
+          body.optJSONArray("content")?.toString() ?: jsonText(body, "content"),
+          body.optJSONArray("text")?.toString() ?: jsonText(body, "text"),
           jsonText(link, "description"),
           jsonText(body, "description"),
         )
@@ -2168,20 +2268,6 @@ class AccountRepository(
       "show_captcha" -> "服务要求额外验证，请稍后再试"
       else -> "暂时无法获取二维码，请稍后重试"
     }
-
-  private fun firstValue(json: JSONObject, vararg keys: String): String =
-    keys
-      .firstNotNullOfOrNull { key ->
-        if (!json.has(key) || json.isNull(key)) null
-        else
-          when (val value = json.opt(key)) {
-            is String ->
-              value.takeIf { it.isNotBlank() && it.lowercase() !in setOf("null", "undefined") }
-            is Number -> value.toString()
-            else -> null
-          }
-      }
-      .orEmpty()
 
   private fun newTransport(jar: OfficialCookieJar): Transport =
     Transport(

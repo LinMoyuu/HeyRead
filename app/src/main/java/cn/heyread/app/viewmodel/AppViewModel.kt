@@ -16,6 +16,7 @@ import cn.heyread.app.data.model.*
 import cn.heyread.app.data.model.Channel
 import cn.heyread.app.data.model.Source
 import cn.heyread.app.data.model.Story
+import cn.heyread.app.data.remote.CaptchaCallbackResult
 import cn.heyread.app.data.remote.StoryRepository
 import cn.heyread.app.data.remote.StoryRepositoryCreator
 import javax.inject.Inject
@@ -70,6 +71,9 @@ data class UiState(
   val startupAppearanceReady: Boolean = false,
   val startupAppearanceNotice: String? = null,
   val motionEnabled: Boolean = true,
+  val tabletRail: Boolean = true,
+  val floatingBottomBar: Boolean = false,
+  val floatingArticleActions: Boolean = false,
   val scrollChromeEnabled: Boolean = true,
   val scrollChromeScope: String = DEFAULT_SCROLL_CHROME_SCOPE,
   val waterfallCardStyle: WaterfallCardStyle = WaterfallCardStyle.CLASSIC,
@@ -281,6 +285,9 @@ class AppViewModel @Inject constructor(
             if (motionWriteGeneration == initialMotionWriteGeneration)
               appearance?.motionEnabled ?: true
             else current.motionEnabled,
+          tabletRail = appearance?.tabletRail ?: true,
+          floatingBottomBar = appearance?.floatingBottomBar ?: false,
+          floatingArticleActions = appearance?.floatingArticleActions ?: false,
           scrollChromeEnabled = appearance?.scrollChromeEnabled ?: true,
           scrollChromeScope = appearance?.scrollChromeScope ?: DEFAULT_SCROLL_CHROME_SCOPE,
           noImages =
@@ -402,6 +409,11 @@ class AppViewModel @Inject constructor(
   fun refresh(tab: FeedTab = FeedTab.DISCOVER) = feeds.refresh(tab)
 
   fun loadMore(tab: FeedTab = FeedTab.DISCOVER) = feeds.loadMore(tab)
+
+  suspend fun resolveShareId(
+    token: String,
+    verify: suspend (String) -> CaptchaCallbackResult,
+  ): String = repository.resolveShareId(token, verify)
 
   fun opened(s: Story) {
     val key = "${s.source}:${s.id}"
@@ -709,6 +721,9 @@ class AppViewModel @Inject constructor(
             theme = defaults.theme,
             accent = defaults.accent,
             motionEnabled = defaults.motionEnabled,
+            tabletRail = defaults.tabletRail,
+            floatingBottomBar = defaults.floatingBottomBar,
+            floatingArticleActions = defaults.floatingArticleActions,
             scrollChromeEnabled = defaults.scrollChromeEnabled,
             scrollChromeScope = defaults.scrollChromeScope,
             noImages = defaults.noImages,
@@ -808,9 +823,32 @@ class AppViewModel @Inject constructor(
     }
   }
 
+  fun setTabletRail(value: Boolean) {
+    saveNavigationSetting(
+      failureMessage = "平板侧栏保存失败，请重试。",
+      persist = { store.setTabletRail(value) },
+      update = { it.copy(tabletRail = value, settingsNotice = null) },
+    )
+  }
+
+  fun setFloatingBottomBar(value: Boolean) {
+    saveNavigationSetting(
+      failureMessage = "底栏样式保存失败，请重试。",
+      persist = { store.setFloatingBottomBar(value) },
+      update = { it.copy(floatingBottomBar = value, settingsNotice = null) },
+    )
+  }
+
+  fun setFloatingArticleActions(value: Boolean) {
+    saveNavigationSetting(
+      failureMessage = "正文操作栏样式保存失败，请重试。",
+      persist = { store.setFloatingArticleActions(value) },
+      update = { it.copy(floatingArticleActions = value, settingsNotice = null) },
+    )
+  }
+
   fun setScrollChromeEnabled(value: Boolean) {
-    if (_state.value.settingsResetting) return
-    saveScrollChromeSetting(
+    saveNavigationSetting(
       persist = { store.setScrollChromeEnabled(value) },
       update = { it.copy(scrollChromeEnabled = value, settingsNotice = null) },
     )
@@ -819,16 +857,18 @@ class AppViewModel @Inject constructor(
   fun setScrollChromeScope(value: String) {
     if (_state.value.settingsResetting) return
     if (value !in SCROLL_CHROME_SCOPES) return
-    saveScrollChromeSetting(
+    saveNavigationSetting(
       persist = { store.setScrollChromeScope(value) },
       update = { it.copy(scrollChromeScope = value, settingsNotice = null) },
     )
   }
 
-  private fun saveScrollChromeSetting(
+  private fun saveNavigationSetting(
+    failureMessage: String = "智能沉浸滚动设置保存失败，请重试。",
     persist: suspend () -> Unit,
     update: (UiState) -> UiState,
   ) {
+    if (_state.value.settingsResetting) return
     viewModelScope.launch {
       scrollChromeWriteMutex.withLock {
         state.first { it.startupAppearanceReady }
@@ -838,7 +878,7 @@ class AppViewModel @Inject constructor(
         } catch (cancelled: CancellationException) {
           throw cancelled
         } catch (_: Exception) {
-          _state.update { it.copy(settingsNotice = "智能沉浸滚动设置保存失败，请重试。") }
+          _state.update { it.copy(settingsNotice = failureMessage) }
         }
       }
     }

@@ -1,5 +1,8 @@
 package cn.heyread.app.ui.screens
 
+import cn.heyread.app.ui.components.LocalScrollEdges
+import cn.heyread.app.navigation.LocalFloatingBarInset
+import cn.heyread.app.ui.components.systemBarFade
 import cn.heyread.app.ui.motion.LocalMotionEnabled
 import cn.heyread.app.ui.components.rememberScrollChromeState
 import cn.heyread.app.ui.components.rememberScrollChromeConnection
@@ -102,6 +105,7 @@ import kotlinx.coroutines.yield
 
 enum class SettingsCategory(val title: String, val summary: String) {
   Appearance("外观与阅读体验", "主题、卡片布局和阅读偏好"),
+  Links("链接打开设置", "查看域名授权、系统设置和接管测试"),
   Data("数据来源与缓存", "公开来源、连接状态和缓存"),
   ContentBlocking("内容屏蔽", "管理关键词、作者、分区和话题规则"),
   LocalHistory("本机阅读历史", "仅保存在这台设备上的阅读记录"),
@@ -131,6 +135,9 @@ fun MineSettingsContent(
   onClearHistory: () -> Unit,
   onReadingPreferencesChange: (ReadingPreferences) -> Unit = {},
   onScrollChromeEnabledChange: (Boolean) -> Unit = {},
+  onTabletRailChange: (Boolean) -> Unit = {},
+  onFloatingBottomBarChange: (Boolean) -> Unit = {},
+  onFloatingArticleActionsChange: (Boolean) -> Unit = {},
   onScrollChromeScopeChange: (String) -> Unit = {},
   onRetryHistory: () -> Unit = {},
   onOpenCategory: ((SettingsCategory) -> Unit)? = null,
@@ -195,6 +202,9 @@ fun MineSettingsContent(
             onAccentChange = onAccentChange,
             onMotionChange = onMotionChange,
             onScrollChromeEnabledChange = onScrollChromeEnabledChange,
+            onTabletRailChange = onTabletRailChange,
+            onFloatingBottomBarChange = onFloatingBottomBarChange,
+            onFloatingArticleActionsChange = onFloatingArticleActionsChange,
             onScrollChromeScopeChange = onScrollChromeScopeChange,
             onNoImagesChange = onNoImagesChange,
             onGatewaySave = { onGatewaySave(gatewayDraft) },
@@ -232,9 +242,10 @@ fun SettingsOverviewScreen(
 ) {
   Column(
     Modifier.fillMaxWidth()
+      .systemBarFade(LocalScrollEdges.current, null)
       .testTag("settings-overview")
       .verticalScroll(rememberScrollState())
-      .padding(horizontal = 18.dp, vertical = 14.dp),
+      .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 14.dp + LocalFloatingBarInset.current + LocalScrollEdges.current.bottom),
     verticalArrangement = Arrangement.spacedBy(16.dp),
   ) {
     AccountHeaderCard(account, ui.noImages, onLogin, onLogout, onOpenOwnProfile)
@@ -264,7 +275,7 @@ fun SettingsOverviewScreen(
           val icon =
             when (category) {
               SettingsCategory.Appearance -> Icons.Filled.Settings
-              SettingsCategory.Data -> Icons.Filled.Settings
+              SettingsCategory.Links, SettingsCategory.Data -> Icons.Filled.Settings
               SettingsCategory.ContentBlocking -> Icons.Filled.Settings
               SettingsCategory.LocalHistory -> Icons.Filled.DateRange
               SettingsCategory.About -> Icons.Filled.Info
@@ -450,6 +461,9 @@ fun SettingsCategoryScreen(
   onBack: () -> Unit,
   onReadingPreferencesChange: (ReadingPreferences) -> Unit = {},
   onScrollChromeEnabledChange: (Boolean) -> Unit = {},
+  onTabletRailChange: (Boolean) -> Unit = {},
+  onFloatingBottomBarChange: (Boolean) -> Unit = {},
+  onFloatingArticleActionsChange: (Boolean) -> Unit = {},
   onScrollChromeScopeChange: (String) -> Unit = {},
   onRetryHistory: () -> Unit = {},
   onImportFont: () -> Unit = {},
@@ -489,7 +503,7 @@ fun SettingsCategoryScreen(
         .testTag("settings-category-${categoryTag(category)}")
         .nestedScroll(chromeConnection)
         .verticalScroll(scrollState)
-        .padding(start = 18.dp, end = 18.dp, top = topOverlayHeight + 14.dp, bottom = 14.dp),
+        .padding(start = 18.dp, end = 18.dp, top = topOverlayHeight + 14.dp, bottom = 14.dp + LocalFloatingBarInset.current + LocalScrollEdges.current.bottom),
       verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
       when (category) {
@@ -504,13 +518,17 @@ fun SettingsCategoryScreen(
             onAccentChange,
             onMotionChange,
             onScrollChromeEnabledChange,
-            onScrollChromeScopeChange,
+            onTabletRailChange,
+            onFloatingBottomBarChange,
+            onFloatingArticleActionsChange,
+          onScrollChromeScopeChange,
             onNoImagesChange,
             onReadingPreferencesChange,
             onImportFont,
             { pendingRemovalId = it },
             !ui.fontBusy && !fontPickerPending,
           )
+        SettingsCategory.Links -> LinkOpeningSettings()
         SettingsCategory.Data ->
           DataSettings(
             ui,
@@ -898,6 +916,9 @@ private fun AppearanceSettings(
   onAccentChange: (String) -> Unit,
   onMotionChange: (Boolean) -> Unit,
   onScrollChromeEnabledChange: (Boolean) -> Unit,
+  onTabletRailChange: (Boolean) -> Unit,
+  onFloatingBottomBarChange: (Boolean) -> Unit,
+  onFloatingArticleActionsChange: (Boolean) -> Unit,
   onScrollChromeScopeChange: (String) -> Unit,
   onNoImagesChange: (Boolean) -> Unit,
   onReadingPreferencesChange: (ReadingPreferences) -> Unit,
@@ -999,6 +1020,38 @@ private fun AppearanceSettings(
   SettingsGroup {
     ToggleRow("settings-motion", "界面动效", "页面转场、列表入场和按压反馈", ui.motionEnabled, onMotionChange)
     ToggleRow("settings-no-images", "无图模式", "不加载资讯封面，节省流量", ui.noImages, onNoImagesChange)
+  }
+  if (cn.heyread.app.navigation.LocalTabletWindow.current) {
+    SettingsGroup {
+      SectionLabel("平板导航")
+      ToggleRow(
+        "settings-tablet-rail", "平板固定侧边栏",
+        "平板横屏时在左侧居中显示导航，关闭后使用底栏。",
+        ui.tabletRail, onTabletRailChange,
+      )
+    }
+  }
+  SettingsGroup {
+    SectionLabel("底栏样式")
+    Column(Modifier.selectableGroup()) {
+      OptionRow("settings-bar-traditional", "传统底栏", !ui.floatingBottomBar, "与页面同宽，内容显示在底栏上方") {
+        if (ui.floatingBottomBar) onFloatingBottomBarChange(false)
+      }
+      OptionRow("settings-bar-floating", "悬浮底栏", ui.floatingBottomBar, "胶囊形底栏，内容可从下方滚过") {
+        if (!ui.floatingBottomBar) onFloatingBottomBarChange(true)
+      }
+    }
+  }
+  SettingsGroup {
+    SectionLabel("正文操作栏样式")
+    Column(Modifier.selectableGroup()) {
+      OptionRow("article-actions-fixed", "传统操作栏", !ui.floatingArticleActions, "固定显示在小黑盒文章底部") {
+        if (ui.floatingArticleActions) onFloatingArticleActionsChange(false)
+      }
+      OptionRow("article-actions-floating", "悬浮操作栏", ui.floatingArticleActions, "左侧点赞，右侧评论与收藏，跟随底栏沉浸设置") {
+        if (!ui.floatingArticleActions) onFloatingArticleActionsChange(true)
+      }
+    }
   }
   SettingsGroup {
     ToggleRow(
@@ -1367,6 +1420,7 @@ private fun categorySummary(category: SettingsCategory, ui: UiState): String =
   when (category) {
     SettingsCategory.Appearance ->
       "${ui.homeLayout.title} · ${if (ui.noImages) "无图模式开启" else "阅读偏好"}"
+    SettingsCategory.Links -> category.summary
     SettingsCategory.Data -> "当前：${sourceLabel(ui.discoverFeed.source)}"
     SettingsCategory.ContentBlocking ->
       if (ui.contentBlockingLoading) "正在读取规则…"
@@ -1380,6 +1434,7 @@ private fun categorySummary(category: SettingsCategory, ui: UiState): String =
 internal fun categoryTag(category: SettingsCategory): String =
   when (category) {
     SettingsCategory.Appearance -> "appearance"
+    SettingsCategory.Links -> "links"
     SettingsCategory.Data -> "data"
     SettingsCategory.ContentBlocking -> "content-blocking"
     SettingsCategory.LocalHistory -> "local-history"

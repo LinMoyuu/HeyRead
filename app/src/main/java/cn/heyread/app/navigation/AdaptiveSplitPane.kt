@@ -77,7 +77,10 @@ internal val LocalFeedSplitFrame = compositionLocalOf { false }
 internal data class FeedPaneWidths(val full: Dp, val split: Dp)
 internal val LocalFeedPaneWidths = compositionLocalOf<FeedPaneWidths?> { null }
 
-internal val LocalBottomBarReservesInsets = compositionLocalOf { false }
+internal data class PaneEdges(val top: Dp = 0.dp, val bottom: Dp = 0.dp)
+internal val LocalPaneEdges = compositionLocalOf { PaneEdges() }
+internal val LocalTabletWindow = compositionLocalOf { false }
+internal val LocalFloatingBarInset = compositionLocalOf { 0.dp }
 
 @Composable
 internal fun AdaptiveSplitPane(
@@ -98,7 +101,8 @@ internal fun AdaptiveSplitPane(
         (modifier: Modifier, paneVisible: Boolean, isDualPane: Boolean) -> Unit,
     scrollChrome: ScrollChromeState? = null,
     dividerResetCount: Int = 0,
-    bottomBarInset: Dp = 0.dp,
+    systemEdges: PaneEdges = PaneEdges(),
+    floatingBottomBar: Boolean = false,
     rootRailWidth: Dp = 0.dp,
     keepRootStationary: Boolean = false,
     bottomBar: @Composable (Modifier) -> Unit,
@@ -129,6 +133,12 @@ internal fun AdaptiveSplitPane(
             )
         }
         val showBottomBar = bottomBarVisible && barMotion.occupiesSpace
+        val barHeight = if (floatingBottomBar) {
+            80.dp + 16.dp * (LocalDensity.current.fontScale - 1f).coerceAtLeast(0f)
+        } else 80.dp
+        val barActive = showBottomBar && barMotion.acceptsInput
+        val reservesBar = barActive && !floatingBottomBar
+        val mainEdges = if (reservesBar) systemEdges.copy(bottom = 0.dp) else systemEdges
         // Move the pane boundary in layout. The article never changes its measured
         // width while sliding, even if the user reverses the transition.
         val splitTransition = updateTransition(isDualPane, label = "article split")
@@ -199,7 +209,8 @@ internal fun AdaptiveSplitPane(
                     LocalFeedPaneWidths provides feedWidths,
                     LocalCoverCoordinateTransforms provides rootTransforms,
                     LocalPaneWidthAnimating provides splitChanging,
-                    LocalBottomBarReservesInsets provides (showBottomBar && barMotion.acceptsInput),
+                    LocalPaneEdges provides mainEdges,
+                    LocalFloatingBarInset provides if (barActive && floatingBottomBar) barHeight else 0.dp,
                 ) {
                     Box(
                         Modifier.fillMaxSize()
@@ -219,7 +230,10 @@ internal fun AdaptiveSplitPane(
                         )
                     }
                 }
-                CompositionLocalProvider(LocalCoverCoordinateTransforms provides detailTransforms) {
+                CompositionLocalProvider(
+                    LocalCoverCoordinateTransforms provides detailTransforms,
+                    LocalPaneEdges provides systemEdges,
+                ) {
                     Box(
                         Modifier.fillMaxSize()
                             .then(
@@ -257,10 +271,17 @@ internal fun AdaptiveSplitPane(
                 }
                 Box(
                     Modifier.fillMaxSize()
-                        .graphicsLayer { translationY = size.height * barMotion.fraction }
-                        .pageInputGate(rootVisible && showBottomBar && barMotion.acceptsInput),
+                        .graphicsLayer {
+                            if (moveRoot) translationX = -size.width * (phoneTransition?.value ?: 0f) * 0.25f
+                            translationY = size.height * barMotion.fraction
+                        }
+                        .pageInputGate(rootVisible && !transitioning && barActive),
                 ) {
-                    if (showBottomBar) bottomBar(Modifier.fillMaxSize())
+                    if (showBottomBar) {
+                        Box(Modifier.fillMaxSize().padding(bottom = systemEdges.bottom)) {
+                            bottomBar(Modifier.fillMaxSize())
+                        }
+                    }
                 }
             },
             modifier = Modifier.fillMaxSize().clipToBounds().testTag("adaptive-pane-layout"),
@@ -273,8 +294,8 @@ internal fun AdaptiveSplitPane(
             )
             val leftPx = frame.listWidth
             val rightPx = frame.articleWidth
-            val barHeightPx = if (showBottomBar) (80.dp + bottomBarInset).roundToPx() else 0
-            val reservedBarHeight = if (showBottomBar && barMotion.acceptsInput) barHeightPx else 0
+            val barHeightPx = if (showBottomBar) barHeight.roundToPx() + systemEdges.bottom.roundToPx() else 0
+            val reservedBarHeight = if (reservesBar) barHeightPx else 0
             val rootHeight = (heightPx - reservedBarHeight).coerceAtLeast(0)
             val root = measurables[0].measure(Constraints.fixed(leftPx, rootHeight))
             val detail = measurables[1].measure(Constraints.fixed(rightPx, heightPx))

@@ -17,6 +17,37 @@ class ScrollChromePersistenceTest {
   @get:Rule val recordsRule = RecordsTestRule()
 
   @Test
+  fun floatingStyleSurvivesReopeningAndCanBeReverted() = runBlocking {
+    val context = InstrumentationRegistry.getInstrumentation().targetContext
+    fun reopen() = LibraryStore(context, recordsRule.preferences, recordsRule.records)
+    assertFalse(reopen().getStartupAppearance().floatingBottomBar)
+    assertFalse(reopen().getStartupAppearance().floatingArticleActions)
+    reopen().setFloatingArticleActions(true)
+    assertTrue(reopen().getStartupAppearance().floatingArticleActions)
+    assertFalse(reopen().getStartupAppearance().floatingBottomBar)
+    assertTrue(reopen().getStartupAppearance().tabletRail)
+    reopen().setTabletRail(false)
+    assertFalse(reopen().getStartupAppearance().tabletRail)
+    reopen().setTabletRail(true)
+    reopen().setFloatingBottomBar(true)
+    assertTrue(reopen().getStartupAppearance().floatingBottomBar)
+    reopen().setFloatingArticleActions(false)
+    assertFalse(reopen().getStartupAppearance().floatingArticleActions)
+    assertTrue(reopen().getStartupAppearance().floatingBottomBar)
+    assertTrue(reopen().getStartupAppearance().tabletRail)
+    reopen().setFloatingBottomBar(false)
+    assertTrue(reopen().getStartupAppearance().tabletRail)
+    reopen().setTabletRail(false)
+    reopen().setFloatingArticleActions(true)
+    reopen().setFloatingBottomBar(true)
+    reopen().resetSettings()
+    val defaults = reopen().getStartupAppearance()
+    assertTrue(defaults.tabletRail)
+    assertFalse(defaults.floatingArticleActions)
+    assertFalse(defaults.floatingBottomBar)
+  }
+
+  @Test
   fun defaultsAndUnknownScopePreserveAnIndependentDisabledPreference() = runBlocking {
     val context = InstrumentationRegistry.getInstrumentation().targetContext
     val store = LibraryStore(context, recordsRule.preferences, recordsRule.records)

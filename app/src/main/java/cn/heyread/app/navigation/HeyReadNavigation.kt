@@ -12,6 +12,9 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -20,6 +23,8 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -55,6 +60,9 @@ import cn.heyread.app.data.model.SearchScope
 import cn.heyread.app.data.model.SearchScopeType
 import cn.heyread.app.data.model.Source
 import cn.heyread.app.data.model.articleGameIds
+import cn.heyread.app.data.remote.CaptchaCallbackResult
+import cn.heyread.app.ui.components.CaptchaChallengeDialog
+import kotlinx.coroutines.CompletableDeferred
 import cn.heyread.app.data.remote.DestinationTarget
 import cn.heyread.app.data.remote.DestinationType
 import cn.heyread.app.data.remote.StoryRepository
@@ -106,8 +114,19 @@ private tailrec fun Context.findActivity(): Activity =
       else -> error("导航需要Activity宿主")
     }
 
+private class ShareCaptcha(val appId: String) {
+  val attemptId = System.nanoTime()
+  val result = CompletableDeferred<CaptchaCallbackResult>()
+}
+
 @Composable
 fun HeyReadNavigation(vm: AppViewModel) {
+  val links: LinkViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+  val pendingLink by links.pending.collectAsStateWithLifecycle()
+  var shareRetry by remember(pendingLink) { mutableIntStateOf(0) }
+  var shareError by remember(pendingLink) { mutableStateOf<String?>(null) }
+  var shareCaptcha by remember(pendingLink) { mutableStateOf<ShareCaptcha?>(null) }
+  var resolvingLink by remember(pendingLink) { mutableStateOf(false) }
   val ui by vm.state.collectAsStateWithLifecycle()
   val context = LocalContext.current
   val activity = remember(context) { context.findActivity() }
@@ -205,6 +224,7 @@ fun HeyReadNavigation(vm: AppViewModel) {
     else null
   val activeBackStackEntry by nav.currentBackStackEntryAsState()
   val rootRoute = activeBackStackEntry?.destination?.route
+  val refresh = remember { RootRefresh() }
   val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
   val scrollChrome =
     rememberScrollChromeState(
@@ -309,6 +329,81 @@ fun HeyReadNavigation(vm: AppViewModel) {
     }
     if (!rightPaneArticles) sharedCoverCoordinator?.bindExpectedTarget(detailNav.currentBackStackEntry?.id)
   }
+  LaunchedEffect(pendingLink, shareRetry, activeDetailBackStackEntry != null) {
+    val request = pendingLink ?: return@LaunchedEffect
+    if (activeDetailBackStackEntry == null) return@LaunchedEffect
+    val parsed = parseHeyboxLink(request.url)
+    resolvingLink = parsed is HeyboxLink.Share || parsed is HeyboxLink.Game
+    val link = if (parsed is HeyboxLink.Share) {
+      parsed.resolve { token ->
+        vm.resolveShareId(token) { appId ->
+          val prompt = ShareCaptcha(appId)
+          shareCaptcha = prompt
+          try {
+            prompt.result.await()
+          } finally {
+            prompt.result.cancel()
+            shareCaptcha = null
+          }
+        }
+      }
+    } else parsed
+    var message = "盒阅暂不支持此链接"
+    val route = when (link) {
+      is HeyboxLink.ShareFailure -> {
+        message = link.reason
+        null
+      }
+      is HeyboxLink.Share -> {
+        message = "小黑盒未返回有效的帖子 ID，请重试或打开分享页。"
+        null
+      }
+      is HeyboxLink.Post -> "detail/HEYBOX/${link.id}?origin=external"
+      is HeyboxLink.Destination -> destinationRoute(link.target)
+      is HeyboxLink.Game -> {
+        val games = EntryPointAccessors.fromActivity(activity, ActivityFactoryEntryPoint::class.java)
+          .articleGameRepository()
+        try {
+          val label = games.resolveTopic(link.appId).label
+          destinationRoute(DestinationTarget(DestinationType.SECTION, label.id, label.name, label.imageUrl))
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+          throw cancelled
+        } catch (_: Exception) {
+          message = "暂时无法获取该游戏的分区"
+          null
+        }
+      }
+      is HeyboxLink.Web -> {
+        message = "前往 ${link.url.host} 查看网页？"
+        null
+      }
+      null -> null
+    }
+    resolvingLink = false
+    if (links.pending.value != request) return@LaunchedEffect
+    if (route != null) {
+      sharedCoverCoordinator?.cancel()
+      detailNav.navigate(route) {
+        if (!request.internal) popUpTo("detail-empty") { inclusive = false }
+      }
+    } else if (parsed is HeyboxLink.Share) {
+      shareError = message
+      return@LaunchedEffect
+    } else {
+      val openWeb = link is HeyboxLink.Web
+      val result = contentBlockingSnackbar.showSnackbar(
+        message = message,
+        actionLabel = if (openWeb) "打开网页" else "用小黑盒打开",
+        duration = SnackbarDuration.Long,
+      )
+      if (result == SnackbarResult.ActionPerformed) {
+        if (link is HeyboxLink.Web) context.openExternalLink(link.url.toString())
+        else context.openExternalLink(request.url, preferOfficial = !openWeb)
+      }
+    }
+    links.consume(request)
+  }
+
   fun navigateRootTab(target: String) {
     sharedCoverCoordinator?.cancel()
     detailNav.popBackStack("detail-empty", inclusive = false)
@@ -591,7 +686,9 @@ fun HeyReadNavigation(vm: AppViewModel) {
               id = id,
               openedStory = openedStory,
               candidates = candidates,
-            )
+            ) ?: if (source == Source.HEYBOX && entry.arguments?.getString("origin") == "external") {
+              externalStory(id)
+            } else null
           }
         }
       val cachedDetail = ui.details[key]
@@ -721,6 +818,7 @@ fun HeyReadNavigation(vm: AppViewModel) {
           entry.arguments?.getString("origin"),
           isDetail = true,
           slidePage = !LocalArticleSplitHost.current,
+          fixedActions = story.source == cn.heyread.app.data.model.Source.HEYBOX && !ui.floatingArticleActions,
           route = entry.destination.route,
           currentRoute = nav.currentBackStackEntryAsState().value?.destination?.route,
           previousRoute = nav.previousBackStackEntry?.destination?.route,
@@ -728,8 +826,9 @@ fun HeyReadNavigation(vm: AppViewModel) {
           motionEnabled = motionEnabled,
           isRtl = isRtl,
         ) {
+          val presentationStory = detailPresentationStory ?: story
           DetailScreen(
-            detailPresentationStory ?: story,
+            presentationStory,
             ui,
             vm,
             account,
@@ -745,11 +844,15 @@ fun HeyReadNavigation(vm: AppViewModel) {
               val share =
                 Intent(Intent.ACTION_SEND)
                   .setType("text/plain")
-                  .putExtra(Intent.EXTRA_TEXT, "${story.title}\n${story.url ?: ""}")
+                  .putExtra(Intent.EXTRA_TEXT, presentationStory.shareText())
               context.startActivity(Intent.createChooser(share, "分享文章"))
             },
             onOpenUrl = { url ->
-              context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+              if (Uri.parse(url).scheme.equals("heybox", ignoreCase = true)) {
+                links.accept(url, internal = true)
+              } else {
+                context.openExternalLink(url)
+              }
             },
             onOpenProfile = { profile ->
               sharedCoverCoordinator?.cancel()
@@ -798,7 +901,7 @@ fun HeyReadNavigation(vm: AppViewModel) {
             },
           )
         }
-      else Box(Modifier.fillMaxSize().padding(LocalPageSystemInsets.current)) {
+      else Box(Modifier.fillMaxSize().padding(top = LocalPaneEdges.current.top, bottom = LocalPaneEdges.current.bottom)) {
         ErrorPage("文章暂不可用", onDetailBack, isCurrentPage)
       }
     }
@@ -810,6 +913,34 @@ fun HeyReadNavigation(vm: AppViewModel) {
     vm::setThemeNotice,
     globalFontFamily = ui.readingPreferences.font.toComposeFontFamily(ui.customFontTypeface),
   ) {
+    shareError?.let { message ->
+      val request = pendingLink ?: return@let
+      val share = parseHeyboxLink(request.url) as? HeyboxLink.Share ?: return@let
+      AlertDialog(
+        onDismissRequest = { links.consume(request) },
+        title = { Text("未能打开分享的帖子") },
+        text = { Text(message) },
+        confirmButton = {
+          TextButton(onClick = { shareError = null; shareRetry++ }) { Text("重试") }
+        },
+        dismissButton = {
+          TextButton(onClick = {
+            links.consume(request)
+            context.openExternalLink("https://www.xiaoheihe.cn/bbs/post_share?link_id=${share.token}")
+          }) { Text("打开分享页") }
+        },
+      )
+    }
+    shareCaptcha?.let { prompt ->
+      CaptchaChallengeDialog(
+        appId = prompt.appId,
+        attemptId = prompt.attemptId,
+        onCallback = { id, result ->
+          if (id == prompt.attemptId) prompt.result.complete(result)
+        },
+        onDismiss = { prompt.result.complete(CaptchaCallbackResult.Cancelled) },
+      )
+    }
     ContentBlockingFeedbackHost(
       ui = ui,
       hostState = contentBlockingSnackbar,
@@ -827,10 +958,23 @@ fun HeyReadNavigation(vm: AppViewModel) {
         )
       },
     ) { padding ->
+      // Only gesture navigation can be drawn through. Keep buttons, IME and side cutouts clear.
+      val direction = LocalLayoutDirection.current
+      val safeTop = padding.calculateTopPadding()
+      val safeBottom = padding.calculateBottomPadding()
+      val fixedBottom = if (keyboardVisible || WindowInsets.tappableElement.getBottom(LocalDensity.current) > 0)
+        safeBottom else 0.dp
+      val horizontalAndFixedInsets = PaddingValues(
+        start = padding.calculateStartPadding(direction),
+        end = padding.calculateEndPadding(direction),
+        bottom = fixedBottom,
+      )
       CompositionLocalProvider(
         LocalSharedCoverCoordinator provides sharedCoverCoordinator,
         LocalPageTransitionRecords provides (pageTransitionRecords ?: emptyMap()),
         LocalPaneResizeEpoch provides paneResizeEpoch,
+        LocalOpenSharedLink provides { url -> links.accept(url, internal = true) },
+        LocalRootRefresh provides refresh,
         LocalScrollChrome provides scrollChrome,
         LocalScrollChromeInputSuspended provides keyboardVisible,
         LocalCustomReadingTypeface provides ui.customFontTypeface,
@@ -851,16 +995,10 @@ fun HeyReadNavigation(vm: AppViewModel) {
           ),
       ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
-          val tablet = maxWidth > maxHeight && maxHeight >= 600.dp
-          val rail = tablet && rootRoute in listOf("discover", "games", "dynamic", "mine")
-          val panePadding = PaddingValues(
-            start = padding.calculateStartPadding(LocalLayoutDirection.current),
-            end = padding.calculateEndPadding(LocalLayoutDirection.current),
-          )
-          val systemInsets = PaddingValues(
-            top = padding.calculateTopPadding(),
-            bottom = padding.calculateBottomPadding(),
-          )
+          val tablet = isLandscapeTablet(maxWidth.value, maxHeight.value)
+          val navigation = rootNavigation(tablet, ui.tabletRail, rootRoute)
+          val rail = navigation == RootNavigation.RAIL
+          val systemEdges = PaneEdges(safeTop, safeBottom - fixedBottom)
           val waterfall = tablet && ui.tabletLayout == cn.heyread.app.data.model.TabletLayout.WATERFALL
           val splitEnabled = tablet &&
             ArticleOpenMode.resolve(ui.articleOpenMode, ui.tabletLayout) == ArticleOpenMode.RIGHT
@@ -890,20 +1028,25 @@ fun HeyReadNavigation(vm: AppViewModel) {
               paneResizeEpoch++
             }
           }
-          CompositionLocalProvider(LocalWaterfall provides waterfall, LocalPhotoCards provides photoCards) {
+          CompositionLocalProvider(
+            LocalTabletWindow provides tablet,
+            LocalWaterfall provides waterfall,
+            LocalPhotoCards provides photoCards,
+          ) {
             AdaptiveSplitPane(
               splitArticle = useSplitPane,
               onFullWidthPlaced = { sharedCoverCoordinator?.onFullWidthPlaced() },
-              modifier = Modifier.fillMaxSize().padding(panePadding).consumeWindowInsets(padding),
+              modifier = Modifier.fillMaxSize().padding(horizontalAndFixedInsets).consumeWindowInsets(padding),
               rootRailWidth = if (rail) 80.dp else 0.dp,
               keepRootStationary = tablet,
               savedLeftFraction = leftPaneFraction,
               dividerResetCount = dividerResetCount,
               paneOpen = detailPaneOpen,
               scrollChrome = scrollChrome,
-              bottomBarVisible = !rail && rootRoute in listOf("discover", "games", "dynamic", "mine"),
+              bottomBarVisible = navigation == RootNavigation.BOTTOM,
               motionEnabled = motionEnabled,
-              bottomBarInset = systemInsets.calculateBottomPadding(),
+              systemEdges = systemEdges,
+              floatingBottomBar = ui.floatingBottomBar,
               onFractionChanged = { leftPaneFraction = it },
               onResizeStarted = {
                 if (!resizingPanes) paneResizeEpoch++
@@ -919,10 +1062,6 @@ fun HeyReadNavigation(vm: AppViewModel) {
               mainContent = { paneModifier, paneVisible ->
                 CompositionLocalProvider(
                   LocalPaneContentActive provides paneVisible,
-                  LocalPageSystemInsets provides PaddingValues(
-                    top = systemInsets.calculateTopPadding(),
-                    bottom = if (LocalBottomBarReservesInsets.current) 0.dp else systemInsets.calculateBottomPadding(),
-                  ),
                   cn.heyread.app.ui.screens.LocalFeedDividerDragging provides resizingPanes,
                 ) {
                   Box(
@@ -1138,18 +1277,7 @@ fun HeyReadNavigation(vm: AppViewModel) {
                       registerContentRoutes(nav)
                     }
                     if (rail) {
-                      androidx.compose.material3.NavigationRail(modifier = Modifier.padding(top = systemInsets.calculateTopPadding(), bottom = systemInsets.calculateBottomPadding()).width(80.dp).testTag("heyread-rail"), containerColor = androidx.compose.ui.graphics.Color.Transparent, windowInsets = WindowInsets(0, 0, 0, 0)) {
-                        Spacer(Modifier.weight(1f))
-                        rootTabs.forEach { (target, label, icon) ->
-                          androidx.compose.material3.NavigationRailItem(
-                            selected = rootRoute == target,
-                            onClick = { if (target != rootRoute) navigateRootTab(target) },
-                            icon = { Icon(icon, null) }, label = { Text(label) },
-                            modifier = Modifier.testTag("root-tab-$target"),
-                          )
-                        }
-                        Spacer(Modifier.weight(1f))
-                      }
+                      HeyReadNavigationRail(rootRoute.orEmpty(), refresh::request, ::navigateRootTab)
                     }
                   }
                 }
@@ -1159,7 +1287,6 @@ fun HeyReadNavigation(vm: AppViewModel) {
                   LocalPaneContentActive provides paneVisible,
                   LocalArticleSplitHost provides splitEnabled,
                   LocalWideArticlePage provides (tablet && !splitEnabled),
-                  LocalPageSystemInsets provides systemInsets,
                 ) {
                   Box(
                     paneModifier.then(if (paneVisible) Modifier else Modifier.clearAndSetSemantics {})
@@ -1223,7 +1350,7 @@ fun HeyReadNavigation(vm: AppViewModel) {
                         }
                         BackHandler(enabled = isCurrentPage, onBack = onBack)
                         if (category == null) {
-                          Box(Modifier.fillMaxSize().padding(systemInsets)) { ErrorPage("设置分类不存在", onBack, isCurrentPage) }
+                          Box(Modifier.fillMaxSize().padding(top = systemEdges.top, bottom = systemEdges.bottom)) { ErrorPage("设置分类不存在", onBack, isCurrentPage) }
                         } else {
                           SharedMotionPage(
                             this@composable,
@@ -1283,6 +1410,9 @@ fun HeyReadNavigation(vm: AppViewModel) {
                                   onWaterfallCardStyleChange = vm::setWaterfallCardStyle,
                                   onArticleOpenModeChange = vm::setArticleOpenMode,
                                   onScrollChromeEnabledChange = vm::setScrollChromeEnabled,
+                                  onTabletRailChange = vm::setTabletRail,
+                                  onFloatingBottomBarChange = vm::setFloatingBottomBar,
+                                  onFloatingArticleActionsChange = vm::setFloatingArticleActions,
                                   onScrollChromeScopeChange = vm::setScrollChromeScope,
                                   showTopBar = category == SettingsCategory.LocalHistory,
                                   onAccentChange = vm::setAccent,
@@ -1326,28 +1456,60 @@ fun HeyReadNavigation(vm: AppViewModel) {
                 }
               },
               bottomBar = { _ ->
-                val route = nav.currentBackStackEntryAsState().value?.destination?.route
-                if (!rail && route in listOf("discover", "games", "dynamic", "mine")) {
-                  HeyReadBottomBar(route.orEmpty(), motionEnabled, systemInsets.calculateBottomPadding()) { target ->
-                    if (target != route) navigateRootTab(target)
-                  }
-                }
+                HeyReadBottomBar(rootRoute.orEmpty(), motionEnabled, ui.floatingBottomBar, refresh::request, ::navigateRootTab)
               },
             )
           }
           sharedCoverCoordinator?.let { SharedCoverOverlayHost(it) }
+          if (resolvingLink) {
+            LinearProgressIndicator(Modifier.align(Alignment.TopCenter).statusBarsPadding().fillMaxWidth())
+          }
         }
       }
     }
   }
 }
 
-private val LocalWideArticlePage = androidx.compose.runtime.compositionLocalOf { false }
+internal class RootRefresh {
+  var handler: Pair<String, () -> Unit>? = null
+  fun request(route: String) {
+    handler?.takeIf { it.first == route }?.second?.invoke()
+  }
+}
 
-private val LocalArticleSplitHost = androidx.compose.runtime.compositionLocalOf { false }
+internal val LocalOpenSharedLink = staticCompositionLocalOf<(String) -> Unit> { {} }
+private val LocalRootRefresh = staticCompositionLocalOf<RootRefresh?> { null }
 
-internal val LocalPhotoCards = androidx.compose.runtime.compositionLocalOf { false }
-internal val LocalWaterfall = androidx.compose.runtime.compositionLocalOf { false }
+@Composable
+internal fun BindRootRefresh(route: String, active: Boolean, action: () -> Unit) {
+  val refresh = LocalRootRefresh.current ?: return
+  val current by rememberUpdatedState(action)
+  DisposableEffect(refresh, route, active) {
+    val binding = route to { current() }
+    if (active) refresh.handler = binding
+    onDispose { if (refresh.handler === binding) refresh.handler = null }
+  }
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun Modifier.rootTabAction(
+  name: String, active: Boolean, refresh: (String) -> Unit, navigate: (String) -> Unit,
+): Modifier {
+  val source = remember { MutableInteractionSource() }
+  return if (active && name != "mine") {
+    semantics { selected = true }.combinedClickable(
+      interactionSource = source, indication = null, role = Role.Tab,
+      onClick = {}, onDoubleClick = { refresh(name) },
+    )
+  } else {
+    selectable(
+      selected = active, role = Role.Tab, interactionSource = source, indication = null,
+      onClick = { if (!active) navigate(name) },
+    )
+  }
+}
+
 private val rootTabs =
     listOf(
       Triple("discover", "发现", Icons.Filled.Home),
@@ -1357,18 +1519,107 @@ private val rootTabs =
     )
 
 @Composable
+internal fun HeyReadNavigationRail(
+  route: String,
+  onRefresh: (String) -> Unit,
+  onNavigate: (String) -> Unit,
+) {
+  val edges = LocalPaneEdges.current
+  NavigationRail(
+    modifier = Modifier.padding(top = edges.top, bottom = edges.bottom).width(80.dp).testTag("heyread-rail"),
+    containerColor = androidx.compose.ui.graphics.Color.Transparent,
+    windowInsets = WindowInsets(0, 0, 0, 0),
+  ) {
+    Spacer(Modifier.weight(1f))
+    rootTabs.forEach { (target, label, icon) ->
+      val active = route == target
+      var lastTap by remember(route) { mutableLongStateOf(0L) }
+      NavigationRailItem(
+        selected = active,
+        onClick = {
+          if (!active) onNavigate(target)
+          else if (target != "mine") {
+            val now = android.os.SystemClock.uptimeMillis()
+            if (lastTap != 0L && now - lastTap <= android.view.ViewConfiguration.getDoubleTapTimeout()) {
+              lastTap = 0L
+              onRefresh(target)
+            } else lastTap = now
+          }
+        },
+        icon = { Icon(icon, null) },
+        label = { Text(label) },
+        modifier = Modifier.testTag("root-tab-$target"),
+      )
+    }
+    Spacer(Modifier.weight(1f))
+  }
+}
+
+private val LocalWideArticlePage = androidx.compose.runtime.compositionLocalOf { false }
+
+private val LocalArticleSplitHost = androidx.compose.runtime.compositionLocalOf { false }
+
+internal val LocalPhotoCards = androidx.compose.runtime.compositionLocalOf { false }
+internal val LocalWaterfall = androidx.compose.runtime.compositionLocalOf { false }
+
+@Composable
 internal fun HeyReadBottomBar(
   route: String,
   motionEnabled: Boolean,
-  bottomInset: androidx.compose.ui.unit.Dp = 0.dp,
+  floating: Boolean = false,
+  onRefresh: (String) -> Unit = {},
   onNavigate: (String) -> Unit,
 ) {
   val tabs = rootTabs
+  if (floating) {
+    BoxWithConstraints(
+      Modifier.fillMaxSize().padding(top = 6.dp, bottom = 10.dp),
+      contentAlignment = Alignment.Center,
+    ) {
+      val barWidth = (maxWidth * 0.74f).coerceIn(200.dp, 420.dp).coerceAtMost(maxWidth)
+      Surface(
+        modifier = Modifier.width(barWidth).fillMaxHeight().testTag("heyread-bottom-tabs"),
+        shape = RoundedCornerShape(50),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shadowElevation = 5.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+      ) {
+        Row(Modifier.fillMaxSize().padding(4.dp).selectableGroup().testTag("floating-bottom-bar")) {
+          tabs.forEach { (name, label, icon) ->
+            val selected = route == name
+            val tint =
+              if (selected) MaterialTheme.colorScheme.onSecondaryContainer
+              else MaterialTheme.colorScheme.onSurfaceVariant
+            Box(
+              Modifier.weight(1f)
+                .fillMaxHeight()
+                .rootTabAction(name, selected, onRefresh, onNavigate)
+                .testTag("root-tab-$name"),
+              contentAlignment = Alignment.Center,
+            ) {
+              RootTabCapsule(selected, motionEnabled, name, floating = true)
+              Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(icon, null, Modifier.size(22.dp).testTag("root-tab-icon-$name"), tint = tint)
+                Text(
+                  label,
+                  modifier = Modifier.testTag("root-tab-label-$name"),
+                  style = MaterialTheme.typography.labelSmall,
+                  color = tint,
+                  maxLines = 1,
+                )
+              }
+            }
+          }
+        }
+      }
+    }
+    return
+  }
   Surface(
     modifier = Modifier.fillMaxWidth().testTag("heyread-bottom-tabs"),
     color = MaterialTheme.colorScheme.surface,
   ) {
-    Column(Modifier.fillMaxWidth().padding(bottom = bottomInset)) {
+    Column(Modifier.fillMaxWidth()) {
       HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
       Row(Modifier.fillMaxWidth().height(80.dp)) {
         tabs.forEach { (routeName, label, icon) ->
@@ -1376,13 +1627,7 @@ internal fun HeyReadBottomBar(
           Box(
             Modifier.weight(1f)
               .fillMaxHeight()
-              .selectable(
-                selected = selected,
-                role = Role.Tab,
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = { if (!selected) onNavigate(routeName) },
-              )
+              .rootTabAction(routeName, selected, onRefresh, onNavigate)
               .testTag("root-tab-$routeName")
           ) {
             Column(
@@ -1418,7 +1663,6 @@ internal fun HeyReadBottomBar(
   }
 }
 
-private val LocalPageSystemInsets = androidx.compose.runtime.compositionLocalOf { PaddingValues() }
 
 @Composable
 internal fun SharedMotionPage(
@@ -1427,6 +1671,7 @@ internal fun SharedMotionPage(
   originId: String?,
   isDetail: Boolean = false,
   slidePage: Boolean = true,
+  fixedActions: Boolean = false,
   route: String? = null,
   currentRoute: String? = null,
   previousRoute: String? = null,
@@ -1436,9 +1681,20 @@ internal fun SharedMotionPage(
   content: @Composable () -> Unit,
 ) {
   val transitionRecord = LocalPageTransitionRecords.current[entryId]
-  val insets = LocalPageSystemInsets.current
-  val feed = isWaterfallFeedRoute(route)
+  val edges = LocalPaneEdges.current
+  val scrollPage = isDetail || route in listOf("discover", "games", "dynamic", "saved", "account-history") ||
+    route?.startsWith("search?") == true || route?.startsWith("destination/") == true
+  val pageEdges = when {
+    // The article pager owns a sliding header, unlike ScrollChromePage.
+    isDetail -> PaneEdges(bottom = if (fixedActions) 0.dp else edges.bottom)
+    scrollPage -> edges
+    route == "mine" -> PaneEdges(bottom = edges.bottom)
+    else -> PaneEdges()
+  }
+  val fixedTop = edges.top - pageEdges.top
+  val fixedBottom = edges.bottom - pageEdges.bottom
   CompositionLocalProvider(
+    cn.heyread.app.ui.components.LocalScrollEdges provides pageEdges,
     LocalSharedCoverEntryId provides entryId,
     LocalSharedCoverOriginId provides originId,
     LocalSharedCoverIsDetail provides isDetail,
@@ -1458,12 +1714,9 @@ internal fun SharedMotionPage(
         Box(
           Modifier.fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .then(if (feed) Modifier else Modifier.padding(insets)),
+            .padding(top = fixedTop, bottom = fixedBottom),
         ) {
-          CompositionLocalProvider(
-            cn.heyread.app.ui.screens.LocalFeedInsets provides if (feed) insets else PaddingValues(),
-            content = content,
-          )
+          content()
         }
       }
     },
@@ -1492,7 +1745,12 @@ private fun beginStoryCoverTransition(
 }
 
 @Composable
-private fun RootTabCapsule(selected: Boolean, motionEnabled: Boolean, route: String) {
+private fun RootTabCapsule(
+  selected: Boolean,
+  motionEnabled: Boolean,
+  route: String,
+  floating: Boolean = false,
+) {
   val color = MaterialTheme.colorScheme.secondaryContainer
   val shape = RoundedCornerShape(50)
   if (!motionEnabled) {
@@ -1516,7 +1774,10 @@ private fun RootTabCapsule(selected: Boolean, motionEnabled: Boolean, route: Str
       animating = true
       val frameRateLease = frameRateController?.acquire()
       try {
-        progress.animateTo(target, tween(MotionTokens.ITEM, easing = MotionTokens.EMPHASIZED))
+        progress.animateTo(
+          target,
+          tween(if (floating) 210 else MotionTokens.ITEM, easing = MotionTokens.EMPHASIZED),
+        )
       } finally {
         frameRateLease?.close()
         animating = false
@@ -1532,8 +1793,8 @@ private fun RootTabCapsule(selected: Boolean, motionEnabled: Boolean, route: Str
             Modifier.graphicsLayer {
               val fraction = progress.value
               alpha = fraction
-              scaleX = fraction
-              scaleY = fraction
+              scaleX = if (floating) 0.18f + 0.82f * fraction else fraction
+              scaleY = if (floating) 1f else fraction
             }
           else Modifier
         )

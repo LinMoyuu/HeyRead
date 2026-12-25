@@ -8,6 +8,18 @@ internal const val SPLIT_PANE_DIVIDER_DP = 12f
 internal const val SPLIT_PANE_MIN_FRACTION = 0.25f
 internal const val SPLIT_PANE_DEFAULT_LEFT_FRACTION = 1f / 3f
 
+internal fun isLandscapeTablet(widthDp: Float, heightDp: Float): Boolean =
+    widthDp > heightDp && heightDp >= 600f
+
+internal enum class RootNavigation { RAIL, BOTTOM, HIDDEN }
+
+internal fun rootNavigation(tablet: Boolean, railEnabled: Boolean, route: String?): RootNavigation =
+    when (route) {
+        "discover", "games", "dynamic", "mine" ->
+            if (tablet && railEnabled) RootNavigation.RAIL else RootNavigation.BOTTOM
+        else -> RootNavigation.HIDDEN
+    }
+
 internal data class SplitPaneWidths(val left: Float, val divider: Float, val right: Float) {
   val total: Float
     get() = left + divider + right

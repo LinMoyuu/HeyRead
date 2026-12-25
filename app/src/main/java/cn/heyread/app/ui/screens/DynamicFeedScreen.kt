@@ -2,6 +2,8 @@ package cn.heyread.app.ui.screens
 
 import androidx.compose.foundation.lazy.staggeredgrid.*
 import cn.heyread.app.navigation.LocalPhotoCards
+import cn.heyread.app.ui.components.LocalScrollEdges
+import cn.heyread.app.navigation.LocalFloatingBarInset
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -404,13 +406,25 @@ fun DynamicFeedScreen(
       else state.recommendations.refreshing
     val chromeConnection =
       rememberScrollChromeConnection(scrollChrome, listState, isCurrentPage, refreshing)
+    val refreshDynamic: () -> Unit = {
+      if (!refreshing) {
+        scrollChrome?.show()
+        if (state.mode == DynamicFeedMode.FOLLOWING) {
+          if (!state.sessionRestoring && state.accountUserId != null) {
+            if (state.selectedAuthor == null) viewModel.refreshFollowing()
+            else viewModel.refreshSelectedAuthor()
+            viewModel.refreshFollowedUsers()
+          }
+        } else viewModel.refresh(displayWidth)
+      }
+    }
+    cn.heyread.app.navigation.BindRootRefresh("dynamic", isCurrentPage, refreshDynamic)
     ScrollChromePage(
       chrome = scrollChrome,
       modifier = Modifier.fillMaxSize().pageInputGate(isCurrentPage).testTag("dynamic-feed-screen"),
       initialTopHeight = 128.dp,
       topBar = {
-        Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)
-          .padding(top = LocalFeedInsets.current.calculateTopPadding())) {
+        Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)) {
           PageTopBar("动态", isRoot = true, onBack = {})
           Row(
             Modifier.fillMaxWidth()
@@ -489,12 +503,7 @@ fun DynamicFeedScreen(
                     }
                   }
                 },
-                onRefresh = {
-                  scrollChrome?.show()
-                  if (state.selectedAuthor == null) viewModel.refreshFollowing()
-                  else viewModel.refreshSelectedAuthor()
-                  viewModel.refreshFollowedUsers()
-                },
+                onRefresh = refreshDynamic,
                 onRetry = viewModel::retryFollowing,
                 onLoadMore = {
                   updateActiveGate { userScrolled() }
@@ -561,10 +570,7 @@ fun DynamicFeedScreen(
             topOverlayHeight = topOverlayHeight,
             chromeConnection = chromeConnection,
             viewModel = viewModel,
-            onRefresh = {
-              scrollChrome?.show()
-              viewModel.refresh(displayWidth)
-            },
+            onRefresh = refreshDynamic,
             onOpenStory = openFeedStory,
             selectedStoryIdentity = selectedStoryIdentity,
             blocking = recommendationBlocking,
@@ -613,7 +619,7 @@ private fun RecommendedFeedList(
         start = 18.dp,
         end = 18.dp,
         top = topOverlayHeight + 12.dp,
-        bottom = 12.dp,
+        bottom = 12.dp + LocalFloatingBarInset.current + LocalScrollEdges.current.bottom,
       ),
     ) {
       feedHeader(key = "dynamic-recommend-source") {
@@ -705,7 +711,7 @@ private fun FollowedFeedList(
         start = 18.dp,
         end = 18.dp,
         top = topOverlayHeight + 12.dp,
-        bottom = 12.dp,
+        bottom = 12.dp + LocalFloatingBarInset.current + LocalScrollEdges.current.bottom,
       ),
     ) {
       header()
