@@ -73,8 +73,12 @@ import cn.heyread.app.ui.motion.MotionFrameRateHint
 import cn.heyread.app.ui.motion.MotionTokens
 import cn.heyread.app.ui.motion.pageInputGate
 
-internal val LocalFeedSplitFrame = compositionLocalOf { false }
-internal data class FeedPaneWidths(val full: Dp, val split: Dp)
+internal data class FeedPaneWidths(
+    val full: Dp,
+    val split: Dp,
+    val expanded: Boolean,
+    val progress: androidx.compose.runtime.State<Float>,
+)
 internal val LocalFeedPaneWidths = compositionLocalOf<FeedPaneWidths?> { null }
 
 internal data class PaneEdges(val top: Dp = 0.dp, val bottom: Dp = 0.dp)
@@ -153,8 +157,8 @@ internal fun AdaptiveSplitPane(
             (splitTransition.currentState != isDualPane || splitTransition.isRunning ||
                 visibility.value != if (isDualPane) 1f else 0f)
         val splitFrame = holdsSplitPaneGeometry(isDualPane, paneOpen, splitChanging)
-        val feedWidths = if (splitFrame && splitChanging) {
-            FeedPaneWidths(availableWidth.dp, widths.left.dp)
+        val feedWidths = if (splitFrame) {
+            FeedPaneWidths(availableWidth.dp, widths.left.dp, isDualPane, visibility)
         } else null
         val animatePhonePane = motionEnabled && !splitArticle && !splitFrame
         val phoneTransition =
@@ -205,7 +209,6 @@ internal fun AdaptiveSplitPane(
         Layout(
             content = {
                 CompositionLocalProvider(
-                    LocalFeedSplitFrame provides splitFrame,
                     LocalFeedPaneWidths provides feedWidths,
                     LocalCoverCoordinateTransforms provides rootTransforms,
                     LocalPaneWidthAnimating provides splitChanging,

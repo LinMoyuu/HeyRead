@@ -224,7 +224,7 @@ fun DynamicFeedScreen(
           authorPaginationGates.filterKeys { !it.startsWith("$evictedId\u0000") }
       }
     }
-    val listState =
+    val fullListState =
       when {
         state.mode != DynamicFeedMode.FOLLOWING -> recommendationsListState
         state.selectedAuthor != null -> authorListState ?: followingListState
@@ -234,9 +234,8 @@ fun DynamicFeedScreen(
       if (state.mode != DynamicFeedMode.FOLLOWING) recommendationGate
       else if (state.selectedAuthor != null) authorGate ?: followingGate else followingGate
     val currentActiveGate by rememberUpdatedState(activeGate)
-    val openFeedStory = rememberWaterfallStoryFocus(
-      listState, selectedStoryIdentity, isCurrentPage, onOpenStory,
-    )
+    val viewport = rememberFeedViewport(fullListState, selectedStoryIdentity)
+    val listState = viewport.active
     val updateActiveGate: (HomeLayoutPaginationGate.() -> HomeLayoutPaginationGate) -> Unit =
       { change ->
         if (state.mode != DynamicFeedMode.FOLLOWING)
@@ -286,7 +285,7 @@ fun DynamicFeedScreen(
         scope = ContentBlockingScope.FEED,
         identity = "dynamic:recommended",
         isCurrentPage = isCurrentPage && state.mode == DynamicFeedMode.RECOMMENDED,
-        interactions = recommendationsListState.interactionSource,
+        interactions = if (state.mode == DynamicFeedMode.RECOMMENDED) listState.interactionSource else recommendationsListState.interactionSource,
       )
     val followedStories =
       if (state.selectedAuthor != null) state.selectedAuthorContent?.stories.orEmpty()
@@ -304,7 +303,7 @@ fun DynamicFeedScreen(
         scope = ContentBlockingScope.FEED,
         identity = followedIdentity,
         isCurrentPage = isCurrentPage && state.mode == DynamicFeedMode.FOLLOWING,
-        interactions = followedListState.interactionSource,
+        interactions = if (state.mode == DynamicFeedMode.FOLLOWING) listState.interactionSource else followedListState.interactionSource,
       )
     val currentRecommendationBlocking by rememberUpdatedState(recommendationBlocking)
     val currentFollowedBlocking by rememberUpdatedState(followedBlocking)
@@ -477,7 +476,7 @@ fun DynamicFeedScreen(
               FollowedFeedList(
                 state = state.following,
                 ui = ui,
-                listState = listState,
+                viewport = viewport,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 isRefreshing = followedRefreshing,
                 topOverlayHeight = topOverlayHeight,
@@ -488,7 +487,10 @@ fun DynamicFeedScreen(
                       state = state.followedUsers,
                       noImages = ui.noImages,
                       selectedUser = state.selectedAuthor,
-                      listState = followedUsersScrollState,
+                      listState = if (LocalSecondaryFeed.current) rememberLazyListState(
+                        followedUsersScrollState.firstVisibleItemIndex,
+                        followedUsersScrollState.firstVisibleItemScrollOffset,
+                      ) else followedUsersScrollState,
                       onSelectUser = viewModel::selectAuthor,
                       onRetry = viewModel::retryFollowedUsers,
                     )
@@ -510,7 +512,7 @@ fun DynamicFeedScreen(
                   if (state.selectedAuthor == null) viewModel.loadMoreFollowing()
                   else viewModel.loadMoreSelectedAuthor()
                 },
-                onOpenStory = openFeedStory,
+                onOpenStory = onOpenStory,
                 selectedStoryIdentity = selectedStoryIdentity,
                 authorSelected = state.selectedAuthor != null,
                 authorContent = state.selectedAuthorContent,
@@ -564,14 +566,14 @@ fun DynamicFeedScreen(
           RecommendedFeedList(
             state = state.recommendations,
             ui = ui,
-            listState = listState,
+            viewport = viewport,
             modifier = Modifier.weight(1f).fillMaxWidth(),
             displayWidth = displayWidth,
             topOverlayHeight = topOverlayHeight,
             chromeConnection = chromeConnection,
             viewModel = viewModel,
             onRefresh = refreshDynamic,
-            onOpenStory = openFeedStory,
+            onOpenStory = onOpenStory,
             selectedStoryIdentity = selectedStoryIdentity,
             blocking = recommendationBlocking,
             onManualLoadMore = { updateActiveGate { userScrolled() } },
@@ -586,7 +588,7 @@ fun DynamicFeedScreen(
 private fun RecommendedFeedList(
   state: FeedPageState,
   ui: UiState,
-  listState: LazyStaggeredGridState,
+  viewport: FeedViewport,
   modifier: Modifier,
   displayWidth: Int,
   topOverlayHeight: Dp,
@@ -613,7 +615,7 @@ private fun RecommendedFeedList(
     modifier = modifier.testTag("dynamic-recommend-list"),
   ) {
     ResponsiveFeedGrid(
-      state = listState,
+      viewport = viewport,
       modifier = Modifier.fillMaxSize().nestedScroll(chromeConnection),
       contentPadding = PaddingValues(
         start = 18.dp,
@@ -670,7 +672,7 @@ private fun RecommendedFeedList(
 private fun FollowedFeedList(
   state: cn.heyread.app.viewmodel.DynamicActivityFeedState,
   ui: UiState,
-  listState: LazyStaggeredGridState,
+  viewport: FeedViewport,
   modifier: Modifier,
   isRefreshing: Boolean,
   topOverlayHeight: Dp,
@@ -705,7 +707,7 @@ private fun FollowedFeedList(
     modifier = modifier.testTag("dynamic-follow-list"),
   ) {
     ResponsiveFeedGrid(
-      state = listState,
+      viewport = viewport,
       modifier = Modifier.fillMaxSize().nestedScroll(chromeConnection),
       contentPadding = PaddingValues(
         start = 18.dp,

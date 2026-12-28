@@ -31,6 +31,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Density
 import cn.heyread.app.ui.screens.ResponsiveFeedGrid
+import cn.heyread.app.ui.screens.rememberFeedViewport
 import androidx.compose.ui.unit.sp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.util.concurrent.atomic.AtomicReference
@@ -90,7 +91,7 @@ class TabletSplitPaneTest {
                         onFractionChanged = {},
                         mainContent = { modifier, _ ->
                             ResponsiveFeedGrid(
-                                state = rememberLazyStaggeredGridState(),
+                                viewport = rememberFeedViewport(rememberLazyStaggeredGridState()),
                                 modifier = modifier.testTag("resizing-waterfall"),
                                 contentPadding = PaddingValues(),
                             ) {
@@ -133,6 +134,55 @@ class TabletSplitPaneTest {
             }
             assertEquals(narrow, width(), 1f)
             assertTrue(!firstRowHasThirdCard())
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test
+    fun openingFromALaterColumnKeepsAllOriginalLaneOffsetsOnReturn() {
+        val open = androidx.compose.runtime.mutableStateOf(false)
+        val visible = AtomicReference<cn.heyread.app.ui.screens.FeedViewport>()
+        compose.setContent {
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val density = Density(maxWidth.value * LocalDensity.current.density / 1100f)
+                CompositionLocalProvider(LocalDensity provides density, LocalWaterfall provides true) {
+                    AdaptiveSplitPane(
+                        savedLeftFraction = 0.33f, paneOpen = open.value, splitArticle = true,
+                        bottomBarVisible = false, onFractionChanged = {},
+                        mainContent = { modifier, _ ->
+                            val viewport = rememberFeedViewport(
+                                rememberLazyStaggeredGridState(), if (open.value) "post-4" else null,
+                            )
+                            SideEffect { visible.set(viewport) }
+                            ResponsiveFeedGrid(viewport, modifier, PaddingValues()) {
+                                items(200, key = { "post-$it" }) { index ->
+                                    Box(Modifier.height((100 + index % 4 * 20).dp))
+                                }
+                            }
+                        },
+                        detailContent = { modifier, _, _ -> Box(modifier) }, bottomBar = {},
+                    )
+                }
+            }
+        }
+        fun positions() = visible.get().full.layoutInfo.visibleItemsInfo.associate { it.key to it.offset }
+        val initial = compose.runOnIdle { positions() }
+        assertTrue(initial.containsKey("post-4"))
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.runOnIdle { open.value = true }
+            compose.mainClock.advanceTimeBy(112)
+            compose.runOnIdle {
+                assertEquals(4, visible.get().active.firstVisibleItemIndex)
+                assertEquals(initial, positions())
+            }
+            compose.mainClock.advanceTimeBy(400)
+            compose.runOnIdle { open.value = false }
+            compose.mainClock.advanceTimeBy(96)
+            compose.runOnIdle { assertEquals(initial, positions()) }
+            compose.mainClock.advanceTimeBy(400)
+            compose.runOnIdle { assertEquals(initial, positions()) }
         } finally {
             compose.mainClock.autoAdvance = true
         }

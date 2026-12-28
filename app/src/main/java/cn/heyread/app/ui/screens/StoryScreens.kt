@@ -6,8 +6,6 @@ import cn.heyread.app.navigation.LocalFloatingBarInset
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.lazy.staggeredgrid.*
 import cn.heyread.app.navigation.LocalPhotoCards
-import cn.heyread.app.navigation.LocalFeedPaneWidths
-import kotlin.math.roundToInt
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.*
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -46,8 +44,6 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -171,7 +167,8 @@ fun FeedScreen(
 ) {
   val feedTab = if (games) FeedTab.GAMES else FeedTab.DISCOVER
   val feed = if (games) ui.gamesFeed else ui.discoverFeed
-  val listState = rememberLazyStaggeredGridState()
+  val viewport = rememberFeedViewport(rememberLazyStaggeredGridState(), selectedStoryIdentity)
+  val listState = viewport.active
   cancelSharedCoverOnScroll(
     listState,
     LocalSharedCoverEntryId.current,
@@ -243,9 +240,6 @@ fun FeedScreen(
     homeLayoutGate = homeLayoutGate.userScrolled()
     vm.loadMore(feedTab)
   }
-  val openFeedStory = rememberWaterfallStoryFocus(
-    listState, selectedStoryIdentity, isCurrentPage, onOpen,
-  )
   val storyKeys =
     remember(visibleStories) { visibleStories.map { "${it.source}:${it.id}" }.toSet() }
   val firstBatch = rememberFirstVisibleBatch(listIdentity, listState, storyKeys, motion)
@@ -327,7 +321,7 @@ fun FeedScreen(
       modifier = Modifier.weight(1f),
     ) {
       ResponsiveFeedGrid(
-        state = listState,
+        viewport = viewport,
         modifier = Modifier.fillMaxSize().nestedScroll(chromeConnection).testTag("feed-story-list"),
         contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = topOverlayHeight + 20.dp, bottom = 20.dp + LocalFloatingBarInset.current + LocalScrollEdges.current.bottom),
       ) {
@@ -530,7 +524,7 @@ fun FeedScreen(
                 featured = true,
                 photoCard = LocalPhotoCards.current,
                 noImages = ui.noImages,
-                onOpen = openFeedStory,
+                onOpen = onOpen,
                 onOpenSection = onOpenSection,
                 selected = "${story.source}:${story.id}" == selectedStoryIdentity,
               )
@@ -546,7 +540,7 @@ fun FeedScreen(
               featured = false,
               photoCard = LocalPhotoCards.current,
               noImages = ui.noImages,
-              onOpen = openFeedStory,
+              onOpen = onOpen,
               onOpenSection = onOpenSection,
               selected = "${story.source}:${story.id}" == selectedStoryIdentity,
             )
@@ -3615,151 +3609,9 @@ private fun isWaterfallGridResizing(): Boolean =
   cn.heyread.app.navigation.LocalWaterfall.current &&
     (LocalPaneWidthAnimating.current || LocalFeedDividerDragging.current)
 
-@Composable
-internal fun rememberWaterfallStoryFocus(
-  listState: androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState,
-  selectedStoryIdentity: String?,
-  isCurrentPage: Boolean,
-  onOpen: (Story) -> Unit,
-): (Story) -> Unit {
-  val waterfall = cn.heyread.app.navigation.LocalWaterfall.current
-  val resizing by rememberUpdatedState(isWaterfallGridResizing())
-  var clickedItem by remember(listState) { mutableStateOf<Pair<String, Int>?>(null) }
-  LaunchedEffect(listState, waterfall, isCurrentPage, selectedStoryIdentity) {
-    val target = selectedStoryIdentity ?: return@LaunchedEffect
-    if (!waterfall || !isCurrentPage) return@LaunchedEffect
-    val index = clickedItem?.takeIf { it.first == target }?.second ?: return@LaunchedEffect
-    clickedItem = null
-    // Let the pane start moving, then check the final layout before correcting the scroll.
-    androidx.compose.runtime.withFrameNanos {}
-    snapshotFlow { resizing }.first { !it }
-    androidx.compose.runtime.withFrameNanos {}
-    val layout = listState.layoutInfo
-    val visible = layout.visibleItemsInfo.firstOrNull { it.key == target }
-    val start = layout.viewportStartOffset + layout.beforeContentPadding
-    val end = layout.viewportEndOffset - layout.afterContentPadding
-    if (!listState.isScrollInProgress && index < layout.totalItemsCount &&
-      (visible == null || visible.offset.y < start ||
-        (visible.offset.y > start && visible.offset.y + visible.size.height > end))) {
-      listState.scrollToItem(visible?.index ?: index)
-    }
-  }
-  return { story ->
-    if (waterfall) {
-      val target = "${story.source}:${story.id}"
-      clickedItem = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == target }
-        ?.let { target to it.index }
-    }
-    onOpen(story)
-  }
-}
-
 internal fun waterfallColumnCount(widthDp: Float, spacingDp: Float, photo: Boolean): Int {
   val minimum = if (photo) 180f else 208f
   return ((widthDp + spacingDp) / (minimum + spacingDp)).toInt().coerceAtLeast(1)
-}
-
-// Interpolate the actual card widths, not the column count. The lane at the
-// divider can be partially visible, so a one-column feed never stretches to
-// fill the tablet and a wide feed never squeezes all its lanes into a side pane.
-internal data class MovingFeedCells(
-  val fullWidth: Dp,
-  val splitWidth: Dp,
-  val spacingDp: Dp,
-  val photo: Boolean,
-) : StaggeredGridCells {
-  override fun Density.calculateCrossAxisCellSizes(availableSize: Int, spacing: Int): IntArray {
-    val full = fullWidth.roundToPx()
-    val narrow = splitWidth.roundToPx()
-    val fullCount = waterfallColumnCount(fullWidth.value, spacingDp.value, photo)
-    val narrowCount = waterfallColumnCount(splitWidth.value, spacingDp.value, photo)
-    if (availableSize >= full || availableSize <= narrow || fullCount == narrowCount) {
-      val count = if (availableSize >= full) fullCount else narrowCount
-      return with(StaggeredGridCells.Fixed(count)) {
-        calculateCrossAxisCellSizes(availableSize, spacing)
-      }
-    }
-    val progress = (availableSize - narrow).toFloat() / (full - narrow)
-    val narrowPitch = (narrow + spacing).toFloat() / narrowCount
-    val fullPitch = (full + spacing).toFloat() / fullCount
-    val pitch = (narrowPitch + (fullPitch - narrowPitch) * progress).coerceAtLeast(spacing + 1f)
-    val lanes = kotlin.math.ceil(availableSize / pitch).toInt().coerceIn(narrowCount, fullCount)
-    return IntArray(lanes) { index ->
-      ((index + 1) * pitch).roundToInt() - (index * pitch).roundToInt() - spacing
-    }
-  }
-}
-
-@Composable
-internal fun ResponsiveFeedGrid(
-  state: androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState,
-  modifier: Modifier,
-  contentPadding: PaddingValues,
-  content: LazyStaggeredGridScope.() -> Unit,
-) {
-  val photo = LocalPhotoCards.current
-  val waterfall = cn.heyread.app.navigation.LocalWaterfall.current
-  val direction = LocalLayoutDirection.current
-  val splitFrame = cn.heyread.app.navigation.LocalFeedSplitFrame.current
-  val threshold = with(LocalDensity.current) { 96.dp.toPx() }
-  var anchor by remember(state) { mutableStateOf<Pair<Int, Int>?>(null) }
-  var distance by remember(state) { mutableFloatStateOf(0f) }
-  val scrolling = remember(state) {
-    object : NestedScrollConnection {
-      override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-        if (anchor != null && source == NestedScrollSource.UserInput) {
-          distance += kotlin.math.abs(consumed.y)
-        }
-        return Offset.Zero
-      }
-    }
-  }
-  androidx.compose.runtime.SideEffect {
-    if (splitFrame && anchor == null) {
-      anchor = state.firstVisibleItemIndex to state.firstVisibleItemScrollOffset
-      distance = 0f
-    } else if (!splitFrame) {
-      val previous = anchor
-      if (previous != null) {
-        anchor = null
-        if (distance < threshold && previous.first < state.layoutInfo.totalItemsCount) {
-          state.requestScrollToItem(previous.first, previous.second)
-        }
-      }
-    }
-  }
-  val spacing = if (photo) 16.dp else 12.dp
-  val paneWidths = LocalFeedPaneWidths.current
-  BoxWithConstraints(modifier.clipToBounds()) {
-    val left = contentPadding.calculateLeftPadding(direction)
-    val right = contentPadding.calculateRightPadding(direction)
-    val gridWidth = (maxWidth - left - right).coerceAtLeast(0.dp)
-    val cells = when {
-      !waterfall -> StaggeredGridCells.Fixed(1)
-      paneWidths != null -> remember(paneWidths, left, right, spacing, photo) {
-        MovingFeedCells(
-          (paneWidths.full - left - right).coerceAtLeast(0.dp),
-          (paneWidths.split - left - right).coerceAtLeast(0.dp),
-          spacing, photo,
-        )
-      }
-      else -> StaggeredGridCells.Fixed(waterfallColumnCount(gridWidth.value, spacing.value, photo))
-    }
-    LazyVerticalStaggeredGrid(
-      columns = cells,
-      state = state,
-      modifier = Modifier.fillMaxSize().nestedScroll(scrolling),
-      contentPadding = PaddingValues(
-        start = if (direction == LayoutDirection.Ltr) left else right,
-        end = if (direction == LayoutDirection.Ltr) right else left,
-        top = contentPadding.calculateTopPadding(),
-        bottom = contentPadding.calculateBottomPadding(),
-      ),
-      horizontalArrangement = Arrangement.spacedBy(spacing),
-      verticalItemSpacing = if (photo) 20.dp else 10.dp,
-      content = content,
-    )
-  }
 }
 
 internal fun LazyStaggeredGridScope.feedHeader(key: Any? = null, content: @Composable () -> Unit) {
