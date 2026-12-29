@@ -14,6 +14,39 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AccountSocialProtocolTest {
+    @Test
+    fun inboxReadsOnlyConfirmedRoutesAndPostIds() = runBlocking {
+        val calls = mutableListOf<Request>()
+        val repo = AccountRepository(requestExecutor = AccountRequestExecutor { request ->
+            calls += request
+            if (request.url.encodedPath == "/bbs/notify/list")
+                """{"status":"ok","result":[{"id":1,"title":"通知","obj_id":900,"text":"公告"}]}"""
+            else
+                """{"status":"ok","result":{"messages":[{"message_id":1,"comment_a_text":"回复","user_a":{"username":"读者"},"linkid":42},{"id":2,"comment_id":123}]}}"""
+        })
+        for (tab in InboxTab.entries) {
+            val page = repo.inboxPage(tab, 30)
+            val call = calls.last()
+            assertEquals("GET", call.method)
+            assertEquals("api.xiaoheihe.cn", call.url.host)
+            assertEquals("30", call.url.queryParameter("offset"))
+            assertEquals("30", call.url.queryParameter("limit"))
+            assertEquals(tab.listType, call.url.queryParameter("list_type"))
+            assertEquals(tab.messageType, call.url.queryParameter("message_type"))
+            if (tab == InboxTab.NOTICES) {
+                assertEquals("公告", page.entries.single().text)
+                assertEquals(null, page.entries.single().linkId)
+            } else {
+                assertEquals("/bbs/app/user/message", call.url.encodedPath)
+                assertEquals("42", page.entries.first().linkId)
+                assertEquals("读者", page.entries.first().sender)
+                assertEquals(null, page.entries.last().linkId)
+            }
+            assertEquals(null, page.nextOffset)
+        }
+        assertEquals(5, calls.size)
+    }
+
     private val story =
         Story(
             id = "post-42",
@@ -26,6 +59,30 @@ class AccountSocialProtocolTest {
             url = "https://www.xiaoheihe.cn/app/bbs/link/post-42",
             hSrc = "synthetic-home",
         )
+
+    @Test
+    fun folderAndCyWritesUseSeparateRealIdentifiers() = runBlocking {
+        val calls = mutableListOf<Request>()
+        val repo = AccountRepository(requestExecutor = AccountRequestExecutor { request ->
+            calls += request
+            """{"status":"ok","result":{"folder":{"id":17,"name":"攻略"}}}"""
+        })
+        val folder = repo.createFolder("攻略")
+        repo.renameFolder(folder, "阅读")
+        repo.deleteFolder(folder)
+        repo.cancelCy("82")
+        assertEquals(listOf("add", "edit", "del", "operation"), calls.map { it.url.pathSegments.last() })
+        assertTrue(calls.all { it.method == "POST" })
+        assertEquals(mapOf("name" to "攻略"), form(calls[0]))
+        assertEquals(mapOf("folder_id" to "17", "name" to "阅读"), form(calls[1]))
+        assertEquals(mapOf("folder_id" to "17"), form(calls[2]))
+        assertEquals("1", calls[2].url.queryParameter("enable_new_style_collect"))
+        assertEquals("/bbs/app/comment/cy/operation", calls[3].url.encodedPath)
+        assertEquals(mapOf("comment_id" to "82", "op" to "0"), form(calls[3]))
+        assertTrue(runCatching { repo.cancelCy("0") }.isFailure)
+        assertTrue(runCatching { repo.deleteFolder(folder.copy(isDefault = true)) }.isFailure)
+        assertEquals(4, calls.size)
+    }
 
     @Test
     fun onlineSearchFiltersMixedRowsAndCleansHighlightedTitle() = runBlocking {

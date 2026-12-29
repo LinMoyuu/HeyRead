@@ -53,10 +53,10 @@ fun CommentThreadCard(
         if (comment.childCount > 0 || replies.isNotEmpty() || replyLoading || replyError != null) {
             Surface(
                 Modifier.fillMaxWidth().padding(start = 46.dp, top = 7.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .55f),
+                color = MaterialTheme.colorScheme.surfaceContainer,
                 shape = RoundedCornerShape(12.dp),
             ) {
-                Column(Modifier.padding(9.dp)) {
+                Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                     replies.forEach { reply ->
                         CommentEntry(
                             reply,
@@ -154,7 +154,7 @@ private fun CommentEntry(
                     )
                 }
         }
-        Column(Modifier.fillMaxWidth().padding(start = 46.dp)) {
+        Column(Modifier.fillMaxWidth().padding(start = if (nested) 0.dp else 46.dp, top = 4.dp)) {
             Column(
                 Modifier.fillMaxWidth()
                     .clickable { onReply() }
@@ -164,7 +164,9 @@ private fun CommentEntry(
                     SelectionContainer {
                         RichText(
                             text = "回复 $target：",
-                            fontSize = 12.sp,
+                            fontSize = 13.sp,
+                            lineHeight = 20.sp,
+                            fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             noImages = noImages,
                         )
@@ -173,8 +175,9 @@ private fun CommentEntry(
                 SelectionContainer {
                     RichText(
                         text = comment.text,
-                        fontSize = if (nested) 13.sp else 15.sp,
-                        lineHeight = if (nested) 20.sp else 23.sp,
+                        fontSize = if (nested) 14.sp else 16.sp,
+                        lineHeight = if (nested) 22.sp else 25.sp,
+                        color = MaterialTheme.colorScheme.onSurface,
                         noImages = noImages,
                     )
                 }

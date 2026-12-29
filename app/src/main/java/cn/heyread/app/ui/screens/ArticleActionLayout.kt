@@ -1,5 +1,6 @@
 package cn.heyread.app.ui.screens
 
+import cn.heyread.app.ui.theme.*
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
@@ -46,10 +47,12 @@ internal fun ArticleActionLayout(
   val canLike = !signedIn || (social.liked != null && !social.likeBusy)
   val canFavorite = !signedIn || (social.favorited != null && !social.favoriteBusy)
   val bottom = LocalScrollEdges.current.bottom
+  val showPills = floating && !editing && WindowInsets.ime.getBottom(LocalDensity.current) == 0
+  val glass = LocalBarGlass.current
   Box(modifier.clipToBounds()) {
     Column(Modifier.fillMaxWidth()) {
       if (!floating) {
-        HorizontalDivider()
+        if (!cn.heyread.app.ui.theme.LocalMiuix.current) HorizontalDivider()
         Row(
           Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
           horizontalArrangement = Arrangement.SpaceEvenly,
@@ -78,7 +81,7 @@ internal fun ArticleActionLayout(
         )
       }
     }
-    if (floating && !editing && WindowInsets.ime.getBottom(LocalDensity.current) == 0) {
+    if (showPills) {
       val motion = key(chrome) { rememberChromeBarMotion(chrome.hideBottom, chrome.motionEnabled) }
       if (motion.occupiesSpace) {
         BoxWithConstraints(
@@ -94,13 +97,13 @@ internal fun ArticleActionLayout(
             Modifier.fillMaxWidth().padding(horizontal = outer),
             verticalAlignment = Alignment.CenterVertically,
           ) {
-            ActionPill("like", "点赞", social.liked == true, canLike, social.likeCount, compact,
+            ActionPill(glass, "like", "点赞", social.liked == true, canLike, social.likeCount, compact,
               Modifier.widthIn(max = slot), onLike)
             Spacer(Modifier.weight(1f))
-            ActionPill("comment", "评论", false, !social.commentBusy, social.commentCount, compact,
+            ActionPill(glass, "comment", "评论", false, !social.commentBusy, social.commentCount, compact,
               Modifier.widthIn(max = slot), onComment)
             Spacer(Modifier.width(8.dp))
-            ActionPill("favorite", "收藏", social.favorited == true, canFavorite, null, true,
+            ActionPill(glass, "favorite", "收藏", social.favorited == true, canFavorite, null, true,
               Modifier.width(52.dp), onFavorite, onLongFavorite)
           }
         }
@@ -111,6 +114,7 @@ internal fun ArticleActionLayout(
 
 @Composable
 private fun ActionPill(
+  glass: GlassSource?,
   id: String,
   label: String,
   active: Boolean,
@@ -123,7 +127,7 @@ private fun ActionPill(
 ) {
   val colors = MaterialTheme.colorScheme
   val description = label + (count?.let { "，$it" } ?: "")
-  val foreground = if (active) colors.onPrimary else colors.onSecondaryContainer
+  val foreground = if (active) colors.onPrimary else colors.onSurface
   Surface(
     modifier = modifier.height(52.dp).combinedClickable(
       enabled = enabled, onClick = onClick, onLongClick = onLongClick,
@@ -135,13 +139,18 @@ private fun ActionPill(
         if (id != "comment") selected = active
       },
     shape = CircleShape,
-    color = if (active) colors.primary else colors.secondaryContainer,
+    color = when {
+      active -> colors.primary
+      glass != null -> androidx.compose.ui.graphics.Color.Transparent
+      else -> colors.surfaceContainerHigh
+    },
     contentColor = foreground.copy(alpha = if (enabled) 1f else 0.42f),
-    shadowElevation = 4.dp,
+    shadowElevation = 2.dp,
   ) {
     val showCount = !compact && count != null
     Row(
-      Modifier.padding(horizontal = if (showCount) 14.dp else 0.dp),
+      Modifier.fillMaxHeight().glassBackground(if (active) null else glass, colors.surfaceContainerHigh)
+        .padding(horizontal = if (showCount) 14.dp else 0.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.Center,
     ) {

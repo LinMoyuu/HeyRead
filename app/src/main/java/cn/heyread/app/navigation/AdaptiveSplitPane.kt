@@ -1,5 +1,6 @@
 package cn.heyread.app.navigation
 
+import cn.heyread.app.ui.theme.*
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.snap
@@ -206,6 +207,7 @@ internal fun AdaptiveSplitPane(
                     }
                 }
             } else parentTransforms
+        val glass = rememberGlassSource(showBottomBar && floatingBottomBar)
         Layout(
             content = {
                 CompositionLocalProvider(
@@ -220,7 +222,7 @@ internal fun AdaptiveSplitPane(
                             .clipToBounds()
                             .then(if (moveRoot) Modifier.graphicsLayer {
                                 translationX = -size.width * (phoneTransition?.value ?: 0f) * 0.25f
-                            } else Modifier),
+                            } else Modifier).glassSource(glass),
                         propagateMinConstraints = true,
                     ) {
                         mainContent(
@@ -282,7 +284,9 @@ internal fun AdaptiveSplitPane(
                 ) {
                     if (showBottomBar) {
                         Box(Modifier.fillMaxSize().padding(bottom = systemEdges.bottom)) {
-                            bottomBar(Modifier.fillMaxSize())
+                            CompositionLocalProvider(LocalBarGlass provides glass) {
+                                bottomBar(Modifier.fillMaxSize())
+                            }
                         }
                     }
                 }

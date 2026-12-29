@@ -46,6 +46,7 @@ class SettingsCardsTest {
 
   @Test
   fun overviewShowsAccountAndRoutesOnlyAfterTheMatchingShortcutOrCategoryIsTapped() {
+    val messages = mutableIntStateOf(0)
     val favorites = mutableIntStateOf(0)
     val accountHistory = mutableIntStateOf(0)
     val login = mutableIntStateOf(0)
@@ -64,6 +65,7 @@ class SettingsCardsTest {
           onLogout = {},
           onOpenFavorites = { favorites.intValue++ },
           onAccountHistory = { accountHistory.intValue++ },
+          onMessages = { messages.intValue++ },
           onCategory = { selectedCategory.value = it },
         )
       }
@@ -72,8 +74,10 @@ class SettingsCardsTest {
     compose.onNodeWithText("测试读者").assertIsDisplayed()
     compose.onNodeWithTag("settings-account-favorites").performClick()
     compose.onNodeWithTag("settings-account-history").performClick()
-    compose.onNodeWithTag("settings-category-appearance").performClick()
+    compose.onNodeWithTag("settings-account-messages").performScrollTo().performClick()
+    compose.onNodeWithTag("settings-category-appearance").performScrollTo().performClick()
     compose.runOnIdle {
+      assertEquals(1, messages.intValue)
       assertEquals(1, favorites.intValue)
       assertEquals(1, accountHistory.intValue)
       assertEquals(SettingsCategory.Appearance, selectedCategory.value)
@@ -82,10 +86,45 @@ class SettingsCardsTest {
   }
 
   @Test
+  fun inboxChangesTabsAndOpensOnlyTheLinkedStory() {
+    var opened = ""
+    compose.setContent {
+      HeyReadTheme("light", miuix = true) {
+        cn.heyread.app.ui.screens.InboxScreen(
+          AccountUiState(session = AccountSession("pkey=synthetic", "42", "读者", ""), loadingSession = false),
+          active = true, onLogin = {}, onBack = {}, onOpen = { opened = it.id },
+          load = { tab, _, _ ->
+            val rows = if (tab == cn.heyread.app.data.account.InboxTab.COMMENTS)
+              listOf(cn.heyread.app.data.account.InboxMessage("1", "测试读者", "", "收到一条评论", "", "", "42", "查看帖子"))
+            else emptyList()
+            cn.heyread.app.data.account.InboxPage(rows, null)
+          },
+        )
+      }
+    }
+    compose.onNodeWithText("收到一条评论").assertIsDisplayed()
+    compose.onNodeWithText("查看帖子").performClick()
+    compose.runOnIdle { assertEquals("42", opened) }
+    compose.onNodeWithTag("messages-MENTIONS").performScrollTo().performClick()
+    compose.onNodeWithText("暂无@我消息").assertIsDisplayed()
+    compose.onNodeWithText("收到一条评论").assertDoesNotExist()
+  }
+
+  @Test
   fun appearanceChoicesSurviveSystemBackFromTheCategory() {
     val ui = mutableStateOf(UiState(theme = "system", homeLayout = HomeLayout.A))
     compose.setContent {
-      HeyReadTheme("light") {
+      HeyReadTheme(
+        ui.value.theme,
+        miuix = ui.value.miuix,
+        miuixMonet = ui.value.miuixMonet,
+        miuixHaptics = ui.value.miuixHaptics,
+        miuixGlass = ui.value.miuixGlass,
+        onHapticsChange = { ui.value = ui.value.copy(miuixHaptics = it) },
+        onGlassChange = { ui.value = ui.value.copy(miuixGlass = it) },
+        onMonetChange = { ui.value = ui.value.copy(miuixMonet = it) },
+        onStyleChange = { ui.value = ui.value.copy(miuix = it) },
+      ) {
         MineSettingsContent(
           ui = ui.value,
           account = AccountUiState(loadingSession = false),
@@ -108,6 +147,25 @@ class SettingsCardsTest {
     }
 
     compose.onNodeWithTag("settings-category-appearance").performClick()
+    compose.onNodeWithTag("settings-style-md3").performScrollTo().assertIsSelected()
+    compose.onNodeWithTag("settings-style-miuix").performClick().assertIsSelected()
+    if (android.os.Build.VERSION.SDK_INT >= 31) {
+      compose.onNodeWithTag("settings-miuix-glass").performScrollTo().assertIsOn()
+        .performClick().assertIsOff().performClick().assertIsOn()
+    }
+    val feedback = compose.onNodeWithTag("settings-miuix-haptics")
+    feedback.performScrollTo().assertIsOn().performClick().assertIsOff()
+    val monet = compose.onNodeWithTag("settings-miuix-monet")
+    monet.performScrollTo().assertIsOff().performClick().assertIsOn()
+    compose.onNodeWithTag("settings-accent-green").performScrollTo().performClick()
+    monet.performScrollTo().performClick().assertIsOff()
+    compose.onNodeWithTag("settings-accent-green").assertDoesNotExist()
+    compose.onNodeWithTag("settings-theme-dark").performScrollTo().performClick()
+    compose.onNodeWithTag("settings-style-miuix").performScrollTo().assertIsSelected()
+    compose.onNodeWithTag("settings-style-md3").performScrollTo().performClick().assertIsSelected()
+    monet.assertDoesNotExist()
+    feedback.assertDoesNotExist()
+    compose.onNodeWithTag("settings-accent-green").performScrollTo().assertIsSelected()
     compose.onNodeWithTag("settings-theme-light").performScrollTo().performClick()
     compose.onNodeWithTag("settings-layout-C").performScrollTo().performClick()
     compose.onNodeWithTag("settings-motion").performScrollTo().performClick()
