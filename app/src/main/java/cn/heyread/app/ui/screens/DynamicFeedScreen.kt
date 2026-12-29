@@ -7,7 +7,6 @@ import cn.heyread.app.navigation.LocalFloatingBarInset
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -82,6 +81,7 @@ import cn.heyread.app.ui.components.LocalScrollChrome
 import cn.heyread.app.ui.components.ScrollChromePage
 import cn.heyread.app.ui.components.rememberScrollChromeConnection
 import cn.heyread.app.ui.components.PageTopBar
+import cn.heyread.app.ui.components.paginationWheelInput
 import cn.heyread.app.ui.components.rememberContentBlockingList
 import cn.heyread.app.ui.motion.HomeLayoutPaginationGate
 import cn.heyread.app.ui.motion.LocalSharedCoverCoordinator
@@ -270,11 +270,6 @@ fun DynamicFeedScreen(
       }
       observedPaneResizeEpoch = paneResizeEpoch
     }
-    LaunchedEffect(listState, state.mode) {
-      listState.interactionSource.interactions.collect { interaction ->
-        if (interaction is DragInteraction.Start) updateActiveGate { userScrolled() }
-      }
-    }
     val currentRecommendations by rememberUpdatedState(state.recommendations)
     val currentFollowing by rememberUpdatedState(state.following)
     val currentAuthorContent by rememberUpdatedState(state.selectedAuthorContent)
@@ -285,6 +280,7 @@ fun DynamicFeedScreen(
         identity = "dynamic:recommended",
         isCurrentPage = isCurrentPage && state.mode == DynamicFeedMode.RECOMMENDED,
         interactions = if (state.mode == DynamicFeedMode.RECOMMENDED) listState.interactionSource else recommendationsListState.interactionSource,
+        onUserScroll = { updateActiveGate { userScrolled() } },
       )
     val followedStories =
       if (state.selectedAuthor != null) state.selectedAuthorContent?.stories.orEmpty()
@@ -303,9 +299,11 @@ fun DynamicFeedScreen(
         identity = followedIdentity,
         isCurrentPage = isCurrentPage && state.mode == DynamicFeedMode.FOLLOWING,
         interactions = if (state.mode == DynamicFeedMode.FOLLOWING) listState.interactionSource else followedListState.interactionSource,
+        onUserScroll = { updateActiveGate { userScrolled() } },
       )
-    val currentRecommendationBlocking by rememberUpdatedState(recommendationBlocking)
-    val currentFollowedBlocking by rememberUpdatedState(followedBlocking)
+    val activeBlocking by rememberUpdatedState(
+      if (state.mode == DynamicFeedMode.RECOMMENDED) recommendationBlocking else followedBlocking
+    )
     cancelSharedCoverOnScroll(
       listState,
       LocalSharedCoverEntryId.current,
@@ -340,18 +338,21 @@ fun DynamicFeedScreen(
       snapshotFlow {
           val layoutChanged = currentActiveGate.observedLayout != currentHomeLayout
           val paneResizePending = currentPaneResizeEpoch > observedPaneResizeEpoch
-          (listState.layoutInfo.visibleItemsInfo.maxOfOrNull { it.index } ?: -1) to
-            (currentActiveGate.suppressAutoPagination || layoutChanged || paneResizePending)
+          // At the end of the list a wheel tick can reopen pagination without moving any row.
+          if (currentActiveGate.suppressAutoPagination || layoutChanged || paneResizePending ||
+            !activeBlocking.canAutoPaginate
+          ) return@snapshotFlow null
+          val layout = listState.layoutInfo
+          val last = layout.visibleItemsInfo.maxOfOrNull { it.index } ?: return@snapshotFlow null
+          last.takeIf { layout.totalItemsCount - it <= 3 }
         }
-        .collect { (last, paginationSuppressed) ->
-          if (!isCurrentPage || listState.layoutInfo.totalItemsCount - last > 3) return@collect
-          if (paginationSuppressed) return@collect
+        .collect { last ->
+          if (!isCurrentPage || last == null) return@collect
           when (state.mode) {
             DynamicFeedMode.RECOMMENDED -> {
               val feed = currentRecommendations
               if (
-                currentRecommendationBlocking.canAutoPaginate &&
-                  feed.items.isNotEmpty() &&
+                feed.items.isNotEmpty() &&
                   feed.hasMore &&
                   !feed.loading &&
                   !feed.refreshing &&
@@ -364,8 +365,7 @@ fun DynamicFeedScreen(
               if (state.selectedAuthor != null) {
                 val content = currentAuthorContent
                 if (
-                  currentFollowedBlocking.canAutoPaginate &&
-                    content != null &&
+                  content != null &&
                     content.stories.isNotEmpty() &&
                     content.hasMore &&
                     !content.loading &&
@@ -378,8 +378,7 @@ fun DynamicFeedScreen(
               } else {
                 val feed = currentFollowing
                 if (
-                  currentFollowedBlocking.canAutoPaginate &&
-                    state.accountUserId != null &&
+                  state.accountUserId != null &&
                     !state.sessionRestoring &&
                     feed.items.isNotEmpty() &&
                     feed.hasMore &&
@@ -609,7 +608,7 @@ private fun RecommendedFeedList(
   ) {
     ResponsiveFeedGrid(
       viewport = viewport,
-      modifier = Modifier.fillMaxSize().nestedScroll(chromeConnection),
+      modifier = Modifier.fillMaxSize().paginationWheelInput(blocking).nestedScroll(chromeConnection),
       contentPadding = PaddingValues(
         start = 18.dp,
         end = 18.dp,
@@ -695,7 +694,7 @@ private fun FollowedFeedList(
   ) {
     ResponsiveFeedGrid(
       viewport = viewport,
-      modifier = Modifier.fillMaxSize().nestedScroll(chromeConnection),
+      modifier = Modifier.fillMaxSize().paginationWheelInput(blocking).nestedScroll(chromeConnection),
       contentPadding = PaddingValues(
         start = 18.dp,
         end = 18.dp,

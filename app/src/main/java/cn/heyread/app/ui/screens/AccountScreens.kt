@@ -15,7 +15,6 @@ import android.content.Intent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -51,6 +50,7 @@ import cn.heyread.app.data.model.libraryKey
 import cn.heyread.app.ui.components.ContentBlockingNotice
 import cn.heyread.app.ui.components.LocalPaneResizeEpoch
 import cn.heyread.app.ui.components.PageTopBar
+import cn.heyread.app.ui.components.paginationWheelInput
 import cn.heyread.app.ui.components.rememberContentBlockingList
 import cn.heyread.app.ui.motion.HomeLayoutPaginationGate
 import cn.heyread.app.ui.motion.LocalMotionEnabled
@@ -281,6 +281,28 @@ fun AccountLibraryScreen(
   val motion = LocalMotionEnabled.current
   val listIdentity =
     "account:${state.session?.userId.orEmpty()}:${if (history) "history" else state.cloudFolderId.orEmpty()}"
+  val paneResizeEpoch = LocalPaneResizeEpoch.current
+  val layoutGateSaver =
+    listSaver<HomeLayoutPaginationGate, String>(
+      save = { listOf(it.observedLayout.name, it.suppressAutoPagination.toString()) },
+      restore = {
+        HomeLayoutPaginationGate(HomeLayout.valueOf(it[0]), it[1].toBooleanStrictOrNull() ?: false)
+      },
+    )
+  var historyLayoutGate by
+    rememberSaveable(listIdentity, stateSaver = layoutGateSaver) {
+      mutableStateOf(HomeLayoutPaginationGate(homeLayout))
+    }
+  LaunchedEffect(homeLayout, history) {
+    if (history) historyLayoutGate = historyLayoutGate.observeLayout(homeLayout)
+  }
+  var resizePaginationSuppressed by rememberSaveable(listIdentity) { mutableStateOf(false) }
+  LaunchedEffect(paneResizeEpoch, history) {
+    if (paneResizeEpoch > 0) {
+      resizePaginationSuppressed = true
+      if (history) historyLayoutGate = historyLayoutGate.suppressForPaneResize()
+    }
+  }
   val blocking =
     rememberContentBlockingList(
       raw = stories,
@@ -288,6 +310,10 @@ fun AccountLibraryScreen(
       identity = listIdentity,
       isCurrentPage = isCurrentPage,
       listState = listState,
+      onUserScroll = {
+        resizePaginationSuppressed = false
+        if (history) historyLayoutGate = historyLayoutGate.userScrolled()
+      },
     )
   val selecting = !history && (state.favoriteSelection.isNotEmpty() || state.favoriteBatchBusy)
   val folderScroll = rememberScrollState()
@@ -311,36 +337,6 @@ fun AccountLibraryScreen(
   val storyKeys =
     remember(blocking.items) { blocking.items.map { it.libraryKey }.toSet() }
   val firstBatch = rememberFirstVisibleBatch(listIdentity, listState, storyKeys, motion)
-  val paneResizeEpoch = LocalPaneResizeEpoch.current
-  val layoutGateSaver =
-    listSaver<HomeLayoutPaginationGate, String>(
-      save = { listOf(it.observedLayout.name, it.suppressAutoPagination.toString()) },
-      restore = {
-        HomeLayoutPaginationGate(HomeLayout.valueOf(it[0]), it[1].toBooleanStrictOrNull() ?: false)
-      },
-    )
-  var historyLayoutGate by
-    rememberSaveable(listIdentity, stateSaver = layoutGateSaver) {
-      mutableStateOf(HomeLayoutPaginationGate(homeLayout))
-    }
-  LaunchedEffect(homeLayout, history) {
-    if (history) historyLayoutGate = historyLayoutGate.observeLayout(homeLayout)
-  }
-  var resizePaginationSuppressed by rememberSaveable(listIdentity) { mutableStateOf(false) }
-  LaunchedEffect(paneResizeEpoch, history) {
-    if (paneResizeEpoch > 0) {
-      resizePaginationSuppressed = true
-      if (history) historyLayoutGate = historyLayoutGate.suppressForPaneResize()
-    }
-  }
-  LaunchedEffect(listState) {
-    listState.interactionSource.interactions.collect { interaction ->
-      if (interaction is DragInteraction.Start) {
-        resizePaginationSuppressed = false
-        historyLayoutGate = historyLayoutGate.copy(observedLayout = homeLayout).userScrolled()
-      }
-    }
-  }
   val animatedKeys =
     rememberSaveable(
       listIdentity,
@@ -355,6 +351,7 @@ fun AccountLibraryScreen(
     listState,
     stories.size,
     allowAutoLoad,
+    resizePaginationSuppressed,
     hasMore,
     state.cloudLoading,
     state.cloudError,
@@ -420,7 +417,8 @@ fun AccountLibraryScreen(
       val clearance = if (selecting) with(density) { toolbarHeight.toDp() } else 0.dp
       LazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxSize().nestedScroll(chromeConnection).testTag("account-library-list"),
+        modifier = Modifier.fillMaxSize().paginationWheelInput(blocking)
+          .nestedScroll(chromeConnection).testTag("account-library-list"),
         contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = topOverlayHeight + 24.dp, bottom = 24.dp + bottom + clearance),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {

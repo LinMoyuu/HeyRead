@@ -14,7 +14,6 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -79,6 +78,7 @@ import cn.heyread.app.ui.components.MediaPreviewOverlay
 import cn.heyread.app.ui.components.PageTopBar
 import cn.heyread.app.ui.components.ProfileRow
 import cn.heyread.app.ui.components.SectionLabels
+import cn.heyread.app.ui.components.paginationWheelInput
 import cn.heyread.app.ui.components.rememberContentBlockingList
 import cn.heyread.app.ui.motion.LocalMotionEnabled
 import cn.heyread.app.ui.motion.LocalSharedCoverCoordinator
@@ -228,6 +228,11 @@ fun DestinationScreen(
           LocalSharedCoverCoordinator.current,
         )
         val listIdentity = "destination:${target.type}:${target.id}:${state.feedType}"
+        val paneResizeEpoch = LocalPaneResizeEpoch.current
+        var resizePaginationSuppressed by rememberSaveable(listIdentity) { mutableStateOf(false) }
+        LaunchedEffect(paneResizeEpoch) {
+          if (paneResizeEpoch > 0) resizePaginationSuppressed = true
+        }
         val blocking =
           rememberContentBlockingList(
             raw = state.stories,
@@ -235,17 +240,8 @@ fun DestinationScreen(
             identity = listIdentity,
             isCurrentPage = isCurrentPage,
             listState = listState,
+            onUserScroll = { resizePaginationSuppressed = false },
           )
-        val paneResizeEpoch = LocalPaneResizeEpoch.current
-        var resizePaginationSuppressed by rememberSaveable(listIdentity) { mutableStateOf(false) }
-        LaunchedEffect(paneResizeEpoch) {
-          if (paneResizeEpoch > 0) resizePaginationSuppressed = true
-        }
-        LaunchedEffect(listState) {
-          listState.interactionSource.interactions.collect { interaction ->
-            if (interaction is DragInteraction.Start) resizePaginationSuppressed = false
-          }
-        }
         val storyKeys =
           remember(blocking.items) { blocking.items.map { "${it.source}:${it.id}" }.toSet() }
         val firstBatch = rememberFirstVisibleBatch(listIdentity, listState, storyKeys, feedMotion)
@@ -309,7 +305,8 @@ fun DestinationScreen(
         }
         LazyColumn(
           state = listState,
-          modifier = Modifier.fillMaxSize().nestedScroll(chromeConnection).testTag("destination-story-list"),
+          modifier = Modifier.fillMaxSize().paginationWheelInput(blocking)
+            .nestedScroll(chromeConnection).testTag("destination-story-list"),
           contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = topOverlayHeight + 14.dp, bottom = 14.dp + LocalScrollEdges.current.bottom),
           verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {

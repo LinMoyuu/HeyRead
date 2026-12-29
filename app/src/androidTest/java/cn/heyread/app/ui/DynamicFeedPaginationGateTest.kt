@@ -17,6 +17,7 @@ import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
@@ -53,6 +54,27 @@ class DynamicFeedPaginationGateTest {
 
     @Test
     fun layoutAndPaneReflowSuppressAutopagingUntilRealListDrag() {
+        verifyPaginationAfterReflow {
+            compose.onNodeWithTag("dynamic-recommend-list").performTouchInput {
+                swipeDown(startY = height * 0.72f, endY = height * 0.9f, durationMillis = 420)
+            }
+            scrollRecommendationsToStory(29)
+        }
+    }
+
+    @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
+    @Test
+    fun wheelAtBottomResumesPaginationAfterReflowWithoutAnotherDrag() {
+        verifyPaginationAfterReflow {
+            compose.onNodeWithTag("dynamic-recommend-list").performMouseInput {
+                moveTo(center)
+                scroll(1f)
+                scroll(1f)
+            }
+        }
+    }
+
+    private fun verifyPaginationAfterReflow(scroll: () -> Unit) {
         val calls = CopyOnWriteArrayList<Pair<Int, Int>>()
         val viewModel =
             DynamicFeedViewModel(
@@ -105,8 +127,7 @@ class DynamicFeedPaginationGateTest {
 
         // Park the fully loaded first page at the bottom while the screen's presentation says there
         // is no next page. The real ViewModel already holds hasMore=true; expose it together with
-        // the
-        // layout/width/resize update so the test exercises the reflow pagination race.
+        // the layout/width/resize update so the test exercises the reflow pagination race.
         scrollRecommendationsToStory(29)
         compose.onNodeWithTag("home-card-A-dynamic-29").assertIsDisplayed()
         compose.runOnIdle {
@@ -126,10 +147,7 @@ class DynamicFeedPaginationGateTest {
             calls.toList(),
         )
 
-        compose.onNodeWithTag("dynamic-recommend-list").performTouchInput {
-            swipeDown(startY = height * 0.72f, endY = height * 0.9f, durationMillis = 420)
-        }
-        scrollRecommendationsToStory(29)
+        scroll()
         compose.waitUntil(5_000) { calls.any { (offset, _) -> offset == 30 } }
         assertEquals(listOf(0, 30), calls.map { it.first }.toList())
     }

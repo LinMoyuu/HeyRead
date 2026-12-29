@@ -10,7 +10,6 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.*
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.selection.selectableGroup
@@ -106,6 +105,7 @@ import cn.heyread.app.ui.components.paragraphBottomSpacing
 import cn.heyread.app.ui.components.quoteBlockSpacing
 import cn.heyread.app.ui.components.quoteFontSize
 import cn.heyread.app.ui.components.quoteLineHeight
+import cn.heyread.app.ui.components.paginationWheelInput
 import cn.heyread.app.ui.components.rememberContentBlockingList
 import cn.heyread.app.ui.components.scaledListSpacing
 import cn.heyread.app.ui.components.splitReaderParagraphs
@@ -212,18 +212,6 @@ fun FeedScreen(
   val chromeConnection =
     rememberScrollChromeConnection(scrollChrome, listState, isCurrentPage, feed.refreshing)
   val listIdentity = "feed:$title:${feed.source}:${feed.channel}:${feed.steamAppId}"
-  val blocking =
-    rememberContentBlockingList(
-      raw = feed.items,
-      scope = ContentBlockingScope.FEED,
-      identity = listIdentity,
-      isCurrentPage = isCurrentPage,
-      interactions = listState.interactionSource,
-    )
-  val visibleStories = blocking.items
-  val showFeedPlaceholders = visibleStories.isEmpty() && feed.error == null &&
-    (blocking.loading || feed.loading || !feed.hasRequested)
-  val waterfall = cn.heyread.app.navigation.LocalWaterfall.current
   val homeLayoutGateSaver =
     listSaver<HomeLayoutPaginationGate, String>(
       save = { listOf(it.observedLayout.name, it.suppressAutoPagination.toString()) },
@@ -239,11 +227,19 @@ fun FeedScreen(
   LaunchedEffect(paneResizeEpoch) {
     if (paneResizeEpoch > 0) homeLayoutGate = homeLayoutGate.suppressForPaneResize()
   }
-  LaunchedEffect(listState, feedTab) {
-    listState.interactionSource.interactions.collect { interaction ->
-      if (interaction is DragInteraction.Start) homeLayoutGate = homeLayoutGate.userScrolled()
-    }
-  }
+  val blocking =
+    rememberContentBlockingList(
+      raw = feed.items,
+      scope = ContentBlockingScope.FEED,
+      identity = listIdentity,
+      isCurrentPage = isCurrentPage,
+      interactions = listState.interactionSource,
+      onUserScroll = { homeLayoutGate = homeLayoutGate.userScrolled() },
+    )
+  val visibleStories = blocking.items
+  val showFeedPlaceholders = visibleStories.isEmpty() && feed.error == null &&
+    (blocking.loading || feed.loading || !feed.hasRequested)
+  val waterfall = cn.heyread.app.navigation.LocalWaterfall.current
   val explicitLoadMore = {
     blocking.beforeManualLoad()
     homeLayoutGate = homeLayoutGate.userScrolled()
@@ -324,7 +320,8 @@ fun FeedScreen(
     ) {
       ResponsiveFeedGrid(
         viewport = viewport,
-        modifier = Modifier.fillMaxSize().nestedScroll(chromeConnection).testTag("feed-story-list"),
+        modifier = Modifier.fillMaxSize().paginationWheelInput(blocking)
+          .nestedScroll(chromeConnection).testTag("feed-story-list"),
         contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = topOverlayHeight + 20.dp, bottom = 20.dp + LocalFloatingBarInset.current + LocalScrollEdges.current.bottom),
       ) {
         feedHeader {
@@ -1377,6 +1374,9 @@ fun SearchScreen(
   val visibleHistory = vm.visibleHistory()
   val motion = LocalMotionEnabled.current
   val listIdentity = "search:${state.scope.type}:${state.scope.id}:${state.submittedQuery}"
+  val paneResizeEpoch = LocalPaneResizeEpoch.current
+  var resizePaginationSuppressed by rememberSaveable(listIdentity) { mutableStateOf(false) }
+  LaunchedEffect(paneResizeEpoch) { if (paneResizeEpoch > 0) resizePaginationSuppressed = true }
   val blocking =
     rememberContentBlockingList(
       raw = state.items,
@@ -1384,18 +1384,11 @@ fun SearchScreen(
       identity = listIdentity,
       isCurrentPage = isCurrentPage,
       listState = listState,
+      onUserScroll = { resizePaginationSuppressed = false },
     )
   val visibleStories = blocking.items
   val paginationState = state
   val paginationCanAutoPaginate = blocking.canAutoPaginate
-  val paneResizeEpoch = LocalPaneResizeEpoch.current
-  var resizePaginationSuppressed by rememberSaveable(listIdentity) { mutableStateOf(false) }
-  LaunchedEffect(paneResizeEpoch) { if (paneResizeEpoch > 0) resizePaginationSuppressed = true }
-  LaunchedEffect(listState) {
-    listState.interactionSource.interactions.collect { interaction ->
-      if (interaction is DragInteraction.Start) resizePaginationSuppressed = false
-    }
-  }
   val storyKeys =
     remember(visibleStories) { visibleStories.map { "${it.source}:${it.id}" }.toSet() }
   val firstBatch = rememberFirstVisibleBatch(listIdentity, listState, storyKeys, motion)
@@ -1500,7 +1493,8 @@ fun SearchScreen(
     ) {
       LazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxSize().nestedScroll(chromeConnection).testTag("search-result-list"),
+        modifier = Modifier.fillMaxSize().paginationWheelInput(blocking)
+          .nestedScroll(chromeConnection).testTag("search-result-list"),
         verticalArrangement = Arrangement.spacedBy(18.dp),
         contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = topOverlayHeight, bottom = LocalScrollEdges.current.bottom),
       ) {

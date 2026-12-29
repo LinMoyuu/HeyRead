@@ -17,9 +17,13 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import cn.heyread.app.data.model.ContentBlockingConfig
@@ -50,6 +54,7 @@ internal constructor(
   val error: String?,
   val isTemporarilyShowing: Boolean,
   val rawTailBlocked: Boolean,
+  internal val onListScroll: () -> Unit,
   private val isAutoPaginationAllowed: () -> Boolean,
   private val onToggleTemporaryVisibility: () -> Unit,
   private val onBeforeManualLoad: () -> Unit,
@@ -63,6 +68,23 @@ internal constructor(
   fun beforeManualLoad() = onBeforeManualLoad()
 }
 
+// Wheel input doesn't start a drag. Observe it before the list handles it, even at the
+// scroll limit where no item moves. Leave the event unconsumed for normal scrolling.
+@Composable
+internal fun Modifier.paginationWheelInput(state: ContentBlockingListState): Modifier {
+  val onScroll by rememberUpdatedState(state.onListScroll)
+  return pointerInput(Unit) {
+    awaitPointerEventScope {
+      while (true) {
+        val event = awaitPointerEvent(PointerEventPass.Initial)
+        if (event.type == PointerEventType.Scroll &&
+          event.changes.any { !it.isConsumed && it.scrollDelta.y != 0f }
+        ) onScroll()
+      }
+    }
+  }
+}
+
 @Composable
 fun rememberContentBlockingList(
   raw: List<Story>,
@@ -71,6 +93,7 @@ fun rememberContentBlockingList(
   isCurrentPage: Boolean,
   listState: LazyListState? = null,
   interactions: androidx.compose.foundation.interaction.InteractionSource? = listState?.interactionSource,
+  onUserScroll: () -> Unit = {},
 ): ContentBlockingListState {
   val context = LocalContentBlockingContext.current
   val projection =
@@ -96,11 +119,16 @@ fun rememberContentBlockingList(
       lastHadMatches = projection.matchedCount > 0
     }
   }
+  val onListScroll: () -> Unit = {
+    if (isCurrentPage) {
+      autoPaginationSuppressed = false
+      onUserScroll()
+    }
+  }
+  val currentScrollHandler by rememberUpdatedState(onListScroll)
   LaunchedEffect(interactions, scope, identity, context.sessionKey) {
     interactions?.interactions?.collect { interaction ->
-      if (interaction is DragInteraction.Start) {
-        autoPaginationSuppressed = false
-      }
+      if (interaction is DragInteraction.Start) currentScrollHandler()
     }
   }
   LaunchedEffect(isCurrentPage) { if (!isCurrentPage) temporarilyShowing = false }
@@ -125,6 +153,7 @@ fun rememberContentBlockingList(
     error = error,
     isTemporarilyShowing = effectiveTemporaryShow,
     rawTailBlocked = projection.tailBlocked,
+    onListScroll = onListScroll,
     isAutoPaginationAllowed = {
       val paginationSuppressed =
         autoPaginationSuppressed ||
