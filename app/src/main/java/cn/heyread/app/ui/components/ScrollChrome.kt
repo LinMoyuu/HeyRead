@@ -7,8 +7,6 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.graphics.Brush
 import cn.heyread.app.navigation.PaneEdges
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,29 +46,6 @@ import cn.heyread.app.ui.motion.pageInputGate
 import kotlin.math.abs
 
 internal val LocalScrollEdges = androidx.compose.runtime.compositionLocalOf { PaneEdges() }
-
-// Draw through the system bars without giving them an opaque strip or a touch target.
-@Composable
-internal fun Modifier.systemBarFade(edges: PaneEdges, chrome: ScrollChromeState?): Modifier {
-  if (edges == PaneEdges()) return this
-  val surface = MaterialTheme.colorScheme.background
-  return drawWithCache {
-    val clear = surface.copy(alpha = 0f)
-    val top = if (edges.top > 0.dp) Brush.verticalGradient(
-      0f to surface.copy(alpha = 0.95f), 0.60f to surface.copy(alpha = 0.78f), 1f to clear,
-      endY = edges.top.toPx() + 12.dp.toPx(),
-    ) else null
-    val bottom = if (edges.bottom > 0.dp) Brush.verticalGradient(
-      0f to clear, 1f to surface.copy(alpha = 0.82f),
-      startY = size.height - edges.bottom.toPx() - 12.dp.toPx(), endY = size.height,
-    ) else null
-    onDrawWithContent {
-      drawContent()
-      if (top != null && chrome?.hideTop == true) drawRect(top)
-      if (bottom != null) drawRect(bottom)
-    }
-  }
-}
 
 internal val LocalScrollChrome = staticCompositionLocalOf<ScrollChromeState?> { null }
 internal val LocalScrollChromeInputSuspended = staticCompositionLocalOf { false }
@@ -244,13 +219,12 @@ internal fun ScrollChromePage(
   content: @Composable ColumnScope.(topOverlayHeight: Dp) -> Unit,
 ) {
   val edges = LocalScrollEdges.current
-  val page = modifier.systemBarFade(edges, chrome)
   if (chrome?.managesTop == true) {
     val density = LocalDensity.current
     var topHeight by remember(initialTopHeight, density, edges.top) { mutableStateOf(initialTopHeight + edges.top) }
     // Keep the list at the same coordinates throughout the animation. Only its leading content
     // reserves the bar height, so rows can scroll into the space once the bar slides away.
-    Box(page.clipToBounds()) {
+    Box(modifier.clipToBounds()) {
       Column(Modifier.fillMaxSize()) { content(topHeight) }
       ScrollChromeTopBar(
         chrome = chrome,
@@ -263,7 +237,7 @@ internal fun ScrollChromePage(
       )
     }
   } else {
-    Column(page.padding(top = edges.top)) {
+    Column(modifier.padding(top = edges.top)) {
       topBar()
       content(0.dp)
     }

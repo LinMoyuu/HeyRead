@@ -2,7 +2,6 @@ package cn.heyread.app.ui.screens
 
 import cn.heyread.app.ui.components.LocalScrollEdges
 import cn.heyread.app.navigation.LocalFloatingBarInset
-import cn.heyread.app.ui.components.systemBarFade
 import cn.heyread.app.ui.motion.LocalMotionEnabled
 import cn.heyread.app.ui.components.rememberScrollChromeState
 import cn.heyread.app.ui.components.rememberScrollChromeConnection
@@ -259,7 +258,6 @@ fun SettingsOverviewScreen(
 ) {
   Column(
     Modifier.fillMaxWidth()
-      .systemBarFade(LocalScrollEdges.current, null)
       .testTag("settings-overview")
       .verticalScroll(overviewScroll)
       .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 14.dp + LocalFloatingBarInset.current + LocalScrollEdges.current.bottom),
